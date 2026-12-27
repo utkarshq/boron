@@ -6,7 +6,7 @@
 
 **Architecture:** Fork code lives in fork-owned paths (`fork/**`, `.github/README.md`, `.github/workflows/fork-*.yml`). Upstream files get six small hooks, inventoried in `fork/DELTA.md` and enforced by a delta guard. The rebrand happens at bundle time in Metro (locale, code, and notices overlays), Gradle overrides come from `fork/android/*.gradle`, and two CI workflows build, guard, and release.
 
-**Tech Stack:** React Native 0.87.1, Metro, Gradle (AGP 8, Groovy DSL), Node 22 ESM scripts with `node:test`, Bash, PowerShell, GitHub Actions, `gh` CLI, patch-package 8.
+**Tech Stack:** React Native 0.87.1, Metro, Gradle (AGP 9.2.1 with upstream's `android.builtInKotlin=false` and `android.newDsl=false` opt-outs, Groovy DSL), Node 22 ESM scripts with `node:test`, Bash, PowerShell, GitHub Actions, `gh` CLI, patch-package 8.
 
 **Spec:** `fork/docs/specs/2026-12-27-fork-foundation-design.md` (v3, approved). Read it before any task; this plan argues from it.
 
@@ -30,21 +30,45 @@
 
 ## Local environment (Windows)
 
-The owner's PC runs Windows. Run these once per PowerShell session before installs or Gradle. `$env:LOCALAPPDATA` paths are the owner's toolchain locations.
+The owner's PC runs Windows. Run the environment block once per PowerShell session before installs or Gradle. `$env:LOCALAPPDATA` paths are the owner's toolchain locations.
 
 ```powershell
 git config core.autocrlf false   # once per clone; already set in this clone
 $env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\PocketPalToolchain\jdk-17.0.21.1+2"
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"          # the default java on PATH is a JRE 8
-$env:npm_config_script_shell = "$env:LOCALAPPDATA\hermes\git\bin\bash.exe"
 $env:SHELLOPTS = 'igncr'                              # upstream's postinstall.sh has CRLF on some checkouts
 $env:HUSKY = '0'
 $env:RNLLAMA_SKIP_POSTINSTALL = '1'
-corepack yarn install --frozen-lockfile --non-interactive
+$bash = "$env:LOCALAPPDATA\hermes\git\bin\bash.exe"
 ```
 
+**Windows install.** Every step on this PC that installs dependencies runs this block after the environment block:
+
+```powershell
+corepack yarn install --frozen-lockfile --non-interactive --ignore-scripts
+if ($LASTEXITCODE -ne 0) { throw 'yarn install failed' }
+$savedPath = $env:Path
+$env:Path = "$env:SystemRoot\System32;$savedPath"     # Windows tar; Git's GNU tar reads C: as a host name
+$env:INIT_CWD = (Get-Location).Path
+node node_modules/react-native-enriched-markdown/postinstall.mjs
+$env:Path = $savedPath
+Remove-Item Env:\INIT_CWD
+if (-not (Test-Path node_modules/react-native-enriched-markdown/cpp/highlight/vendor/tree-sitter/src)) { throw 'enriched-markdown assets are missing; run the Windows install again' }
+$env:npm_config_script_shell = $bash
+corepack yarn run postinstall
+$code = $LASTEXITCODE
+Remove-Item Env:\npm_config_script_shell
+if ($code -ne 0) { throw "postinstall failed with exit code $code" }
+```
+
+Expected: Yarn ends with `Done`, the asset step ends with `postinstall complete.`, patch-package marks every patch `✔`, and nothing throws. Verified on this PC on 2026-12-27 against upstream `ae0e9438`.
+
+- Yarn 1 runs the root `postinstall` lifecycle through `cmd.exe` on Windows and ignores `script-shell` there, and `cmd.exe` cannot run `scripts/postinstall.sh`. So the install skips lifecycle scripts, and the block replays the two that matter: `react-native-enriched-markdown` downloads its native assets (upstream CI reruns it the same way; it exits 0 even when a download fails, hence the `Test-Path` check), then the root `postinstall` runs in Git Bash. The other dependency scripts stay skipped on purpose: `llama.rn` would download prebuilt libraries the fork builds from source, `@firebase/util` acts only when `FIREBASE_WEBAPP_CONFIG` is set, `protobufjs` only warns, and `postinstall-postinstall` only reruns the root `postinstall`.
+- Never leave `npm_config_script_shell` set. Yarn hands it Windows paths for commands such as `corepack yarn prettier`, and Bash strips their backslashes (`command not found`, exit 127).
+- Bundle locally with `node node_modules/react-native/cli.js bundle`, not `corepack yarn react-native bundle`.
+- CI runs on Linux and needs only `corepack yarn install --frozen-lockfile --non-interactive`.
 - `yarn` is not on PATH; always use `corepack yarn`. Node is v22; Python is `py`.
-- Git Bash for `.sh` scripts: `& "$env:LOCALAPPDATA\hermes\git\bin\bash.exe" <script> <args>`.
+- Git Bash for `.sh` scripts: `& $bash <script> <args>`.
 - `ANDROID_HOME` is set (build-tools 36.0.0 and 37.0.0, NDK 27.3.13750724, CMake 3.22.1).
 - PowerShell quirks: pipe `gh api` JSON through `Out-String | ConvertFrom-Json`; inline `node -e` with quotes breaks, so write temporary scripts to `$env:TEMP\opencode\`. `>` redirection re-encodes bytes; use Node or `[IO.File]` for binary or exact output.
 - `node --test fork/` fails on Node 22; always run `node fork/scripts/test.mjs`.
@@ -56,10 +80,28 @@ Every task from Task 2 on lands through its own pull request. Task 1 runs before
 1. **Branch:** `git fetch origin`, then `git switch -c feature/PA-FND-<NNN>-<slug> origin/app`.
 2. **Build:** the task's builder role implements the steps in order. Code steps are test-first where the task gives tests.
 3. **Gates, in order:** the task's deterministic checks; then cross-family review of `git diff origin/app...HEAD` against the task text and the spec, with no open CRITICAL or HIGH finding; then runtime or visual checks where the task lists them.
-4. **Bookkeeping in the same branch:** set the task's row in `fork/STATUS.md` to `done`, add the task's `fork/CHANGELOG.md` bullet if it lists one, and run `node fork/scripts/check-delta.mjs` once it exists.
-5. **Pull request:** `git push -u origin HEAD`, then `gh pr create --base app --title "PA-FND-<NNN>: <title>" --body-file <file>`. The body lists what changed, every command run with its result, and how the change was verified. Never claim a check that did not run.
-6. **CI:** once workflows exist, `gh pr checks <number> --watch` must end green.
-7. **Merge:** `gh pr merge <number> --merge --delete-branch`. Merge commits only.
+4. **Bookkeeping in the same branch:** set the task's row in `fork/STATUS.md` to `done`, add the task's `fork/CHANGELOG.md` bullet if it lists one, run `node fork/scripts/check-delta.mjs` once it exists, and commit. Commits after the reviewed commit may touch only `fork/STATUS.md` and `fork/CHANGELOG.md`; any other change goes back to review. `git status --porcelain` prints nothing before you push.
+5. **Pull request:** `git push -u origin HEAD`, then `gh pr create --repo utkarshq/phoneagent --base app --title "PA-FND-<NNN>: <title>" --body-file <file>`. The body lists what changed, every command run with its result, and how the change was verified, and ends with the review record below. Never claim a check that did not run.
+6. **CI:** once workflows exist, `gh pr checks <number> --repo utkarshq/phoneagent --watch` must end green.
+7. **Merge:** `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`. Merge commits only.
+
+Every fork `gh pr` command names `--repo utkarshq/phoneagent`. In this clone, `gh` resolves unqualified commands to upstream `a-ghorbani/pocketpal-ai`; Task 1 sets the clone's default repository, and the explicit flag stays anyway.
+
+**Review record.** Every pull request body ends with a `## Review` section holding one block per review (Task 9 has two; PA-FND-002 also carries Task 1's):
+
+```markdown
+## Review
+
+### <scope, for example "Task 3" or "Task 1 settings">
+
+- Reviewed commit: <full SHA, or "settings output" for Task 1>
+- Author: <role>, <model ID> (<family>)
+- Reviewer: <model ID> (<family>)
+- Verdict: Approved, no open CRITICAL or HIGH finding
+- Blocking findings: none | <severity>: <finding> -> <fixing commit>
+```
+
+The reviewer's family differs from the author's. Write the record only from the reviewer's actual report. Task 13 checks every merged pull request body for it.
 
 **Roles** (`fork/AGENTS.md` maps roles to model families; re-verify model IDs at session start):
 
@@ -136,9 +178,12 @@ gh auth status
 git fetch origin
 git log --oneline -1 origin/app -- fork/docs/plans/2026-12-27-fork-foundation-plan.md
 gh api repos/utkarshq/phoneagent/rulesets --jq 'length'
+gh repo set-default utkarshq/phoneagent
+gh repo set-default --view
+gh repo view --json nameWithOwner --jq .nameWithOwner
 ```
 
-Expected: logged in as `utkarshq`; the log line shows the plan commit; the ruleset count is `0`.
+Expected: logged in as `utkarshq`; the log line shows the plan commit; the ruleset count is `0`; the last two commands print `utkarshq/phoneagent` (before this step they resolved to `a-ghorbani/pocketpal-ai`).
 
 - [ ] **Step 2: Repository settings**
 
@@ -252,7 +297,7 @@ Expected: `["deletion","non_fast_forward","pull_request"]`; `required_approving_
 
 - [ ] **Step 9: Review**
 
-Give the GPT reviewer the output of Steps 2–8 and spec §1 "GitHub settings". Fix any CRITICAL or HIGH finding and rerun the affected step.
+Give the GPT reviewer the output of Steps 1–8 and spec §1 "GitHub settings". Fix any CRITICAL or HIGH finding and rerun the affected step. Keep the reviewer's report: its verdict and findings become the `Task 1 settings` block of the PA-FND-002 review record.
 
 ---
 
@@ -321,7 +366,7 @@ Run from the repository root.
 
 | Purpose | Command |
 |---|---|
-| Install; applies and checks the fork patch | `corepack yarn install --frozen-lockfile` |
+| Install; applies and checks the fork patch | `corepack yarn install --frozen-lockfile` on Linux and CI; on Windows, the Windows install in `fork/docs/building.md` |
 | Upstream checks | `corepack yarn lint`, `corepack yarn typecheck`, `corepack yarn test` |
 | Fork tests | `node fork/scripts/test.mjs` |
 | Delta guard | `node fork/scripts/check-delta.mjs` |
@@ -513,7 +558,7 @@ git fetch origin
 git switch -c feature/PA-FND-003-checks origin/app
 ```
 
-Then run the "Local environment (Windows)" block. Expected: the install ends with `Done`. Later tasks need `node_modules` for lint, Prettier, Metro, and Gradle.
+Then run the environment block and the Windows install block from "Local environment (Windows)". Expected: as stated there. Later tasks need `node_modules` for lint, Prettier, Metro, and Gradle.
 
 - [ ] **Step 2: Write `fork/scripts/lib/paths.mjs`**
 
@@ -647,6 +692,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {checkDelta, isForkOwned, parseDelta} from './delta.mjs';
+import {git, splitNul} from './git.mjs';
 import {forkDir} from './paths.mjs';
 
 const DELTA = [
@@ -726,10 +772,14 @@ test('checkDelta rejects fork-owned paths listed as hooks', () => {
   ]);
 });
 
-test('the committed fork/DELTA.md parses', () => {
+test('the committed fork/DELTA.md lists exactly the upstream workflows in the tree', () => {
   const delta = parseDelta(readFileSync(join(forkDir, 'DELTA.md'), 'utf8'));
   assert.ok(delta.hooks.includes('AGENTS.md'));
-  assert.equal(delta.disabledWorkflows.length, 4);
+  const upstreamWorkflows = splitNul(git(['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', '.github/workflows']))
+    .filter(path => !isForkOwned(path))
+    .sort();
+  assert.ok(upstreamWorkflows.length > 0);
+  assert.deepEqual([...delta.disabledWorkflows].sort(), upstreamWorkflows);
 });
 ```
 
@@ -926,7 +976,7 @@ Expected: tests PASS; the delta guard passes against `origin/main` (one hook, `A
 Update `fork/STATUS.md` (PA-FND-003 `done`, branch name), commit, push, and open the pull request. Within five minutes, `gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --limit 1` must show a run. If it does not:
 
 1. `gh api repos/utkarshq/phoneagent/actions/workflows --jq '.workflows[] | [.path, .state] | @tsv'`.
-2. If `fork-checks.yml` shows `disabled_fork`, run `gh workflow enable fork-checks.yml --repo utkarshq/phoneagent`, then `gh pr close <n>` and `gh pr reopen <n>` to trigger it.
+2. If `fork-checks.yml` shows `disabled_fork`, run `gh workflow enable fork-checks.yml --repo utkarshq/phoneagent`, then `gh pr close <n> --repo utkarshq/phoneagent` and `gh pr reopen <n> --repo utkarshq/phoneagent` to trigger it.
 3. If no workflows are listed at all, stop and ask the owner to open `https://github.com/utkarshq/phoneagent/actions` and enable workflows for the fork. Then repeat step 2.
 
 Then rerun Task 1 Step 4: all four upstream workflows must be in a non-`active` state before this pull request merges.
@@ -1162,11 +1212,12 @@ git switch -c feature/PA-FND-004-brand origin/app
 Download the Apache License 2.0 text and check its hash:
 
 ```powershell
-Invoke-WebRequest https://www.apache.org/licenses/LICENSE-2.0.txt -OutFile fork/licenses/apache-2.0.txt
+New-Item -ItemType Directory -Force fork/licenses | Out-Null
+Invoke-WebRequest https://www.apache.org/licenses/LICENSE-2.0.txt -UseBasicParsing -OutFile fork/licenses/apache-2.0.txt
 (Get-FileHash fork/licenses/apache-2.0.txt -Algorithm SHA256).Hash.ToLower()
 ```
 
-Expected: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`.
+Expected: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` (11,358 bytes).
 
 `fork/licenses/00-phoneagent.md`:
 
@@ -1215,6 +1266,7 @@ import {
   NOTICES_FILE,
   applyCodeOverlay,
   buildOverlayFiles,
+  countOccurrences,
   getPath,
   loadBrand,
   overlayLocale,
@@ -1338,8 +1390,15 @@ test('buildOverlayFiles overlays every locale and the notices', () => {
   const upstream = readJson(join(repoRoot, NOTICES_FILE));
   assert.equal(notices.length, upstream.length + 3);
   assert.ok(notices[0].startsWith(`# ${realBrand.displayName}`));
-  assert.ok(notices[1].includes('MIT License'));
-  assert.ok(notices[2].includes('Apache License'));
+  assert.ok(notices[1].includes(readFileSync(join(repoRoot, 'LICENSE'), 'utf8').trimEnd()));
+  assert.ok(notices[2].includes(readFileSync(join(forkDir, 'licenses', 'apache-2.0.txt'), 'utf8').trimEnd()));
+  assert.ok(notices[2].includes(`Changes made by ${realBrand.displayName}:`));
+});
+
+test('countOccurrences counts non-overlapping matches and rejects an empty literal', () => {
+  assert.equal(countOccurrences('aaa', 'aa'), 1);
+  assert.equal(countOccurrences('PocketPal and PocketPal', 'PocketPal'), 2);
+  assert.throws(() => countOccurrences('abc', ''), /empty literal/);
 });
 ```
 
@@ -1487,6 +1546,9 @@ function renderNoticeSections(repoRoot, brand) {
 }
 
 function countOccurrences(text, literal) {
+  if (typeof literal !== 'string' || literal === '') {
+    throw new Error('countOccurrences: empty literal; check fork/brand/code.json');
+  }
   let count = 0;
   let index = text.indexOf(literal);
   while (index !== -1) {
@@ -1675,6 +1737,18 @@ test('checkSourceMentions requires an entry for every non-comment mention', () =
   ]);
 });
 
+test('checkSourceMentions checks what is left of a line after its classified literals', () => {
+  const code = {replace: [{file: 'src/a.ts', from: "'PocketPal AI Chat Export'"}], keep: []};
+  const sources = [
+    {file: 'src/a.ts', text: "const t = 'PocketPal AI Chat Export';\nconst u = 'PocketPal AI Chat Export'; const v = 'PocketPal';\n"},
+    {file: 'src/c.ts', text: "const w = 'Pocket  Pal';\n"},
+  ];
+  assert.deepEqual(checkSourceMentions({code, sources}), [
+    'src/a.ts:2 mentions PocketPal without a replace or keep entry in fork/brand/code.json',
+    'src/c.ts:1 mentions PocketPal without a replace or keep entry in fork/brand/code.json',
+  ]);
+});
+
 test('checkAndroidLabel compares the launcher label with the display name', () => {
   const xml = name => `<resources><string name="app_name">${name}</string></resources>`;
   assert.deepEqual(checkAndroidLabel({stringsXml: xml('PhoneAgent'), brand}), []);
@@ -1692,7 +1766,7 @@ import {BRAND_PATTERN, countOccurrences, getPath, overlayLocale, render} from '.
 
 const SECTIONS = ['rename', 'rewrite', 'keep'];
 const COMMENT_LINE = /^\s*(\/\/|\/\*|\*|\{\/\*)/;
-const SOURCE_MENTION = /Pocket ?Pal/;
+const SOURCE_MENTION = /Pocket\s*Pal/;
 const SCANNED_SOURCE = /\.[jt]sx?$/;
 const TEST_SOURCE = /(^|\/)(__tests__|__mocks__)\/|\.(test|spec)\.[jt]sx?$/;
 
@@ -1811,11 +1885,13 @@ export function checkSourceMentions({code, sources}) {
   code.keep.forEach(entry => add(entry.file, entry.literal));
   const failures = [];
   for (const {file, text} of sources) {
+    const fileLiterals = (literals.get(file) ?? []).filter(Boolean);
     text.split(/\r?\n/).forEach((line, index) => {
-      if (COMMENT_LINE.test(line) || !SOURCE_MENTION.test(line)) {
+      if (COMMENT_LINE.test(line)) {
         return;
       }
-      if (!(literals.get(file) ?? []).some(literal => line.includes(literal))) {
+      const rest = fileLiterals.reduce((masked, literal) => masked.split(literal).join('#'), line);
+      if (SOURCE_MENTION.test(rest)) {
         failures.push(`${file}:${index + 1} mentions PocketPal without a replace or keep entry in fork/brand/code.json`);
       }
     });
@@ -1956,7 +2032,7 @@ Expected: lint passes; tests PASS; both guards pass; `git status` is clean apart
 - Produces:
   - `fork/metro.js`: `module.exports = function withFork(config): config`. Writes `fork/generated/<repo-relative path>` for every overlaid file, swaps resolved absolute paths in `resolveRequest`, and installs `fork/metro-transformer.js`.
   - `fork/metro-transformer.js`: `transform(args)` (Metro Babel transformer API) and `getCacheKey(): string`.
-  - `fork/scripts/lib/bundle.mjs`: `encodings(text): string[]`, `bundleIncludes(bundle, text): boolean`, `bundleExpectations({brand, strings, code, noticeSections}): {required: Array<{label, text}>, forbidden: Array<{label, text}>}`, `checkBundle(bundle, expectations): string[]`.
+  - `fork/scripts/lib/bundle.mjs`: `encodings(text): string[]`, `bundleIncludes(bundle, text): boolean`, `bundleExpectations({brand, strings, code, noticeSections, licenses: {mit, apache}}): {required: Array<{label, text}>, forbidden: Array<{label, text}>}` (`mit` and `apache` are the texts of `LICENSE` and `fork/licenses/apache-2.0.txt`), `checkBundle(bundle, expectations): string[]`.
 
 - [ ] **Step 1: Branch**
 
@@ -2164,7 +2240,7 @@ const code = readJson(path.join(__dirname, 'brand', 'code.json'));
 const overlaidFiles = new Set(code.replace.map(entry => entry.file));
 const cacheInputs = [
   path.join(__dirname, 'brand', 'overlay.js'),
-  __filename,
+  path.join(__dirname, 'metro-transformer.js'),
   path.join(__dirname, 'brand', 'code.json'),
   path.join(__dirname, 'brand', 'brand.json'),
   upstreamPath,
@@ -2237,6 +2313,15 @@ const brand = {
   termsUrl: 'https://example.com/terms',
 };
 
+const licenses = {
+  mit: 'MIT License\n\nCopyright (c) 2024 Someone\n\nPermission is hereby granted, free of charge, to any person\n',
+  apache: '   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   END OF TERMS AND CONDITIONS\n',
+};
+const realLicenses = () => ({
+  mit: readFileSync(join(repoRoot, 'LICENSE'), 'utf8'),
+  apache: readFileSync(join(forkDir, 'licenses', 'apache-2.0.txt'), 'utf8'),
+});
+
 test('encodings cover raw, JSON-escaped, and \\u-escaped forms', () => {
   assert.deepEqual(encodings('a \u2014 "b"'), ['a \u2014 "b"', 'a \u2014 \\"b\\"', 'a \\u2014 \\"b\\"']);
   assert.deepEqual(encodings('\u00e9'), ['\u00e9', '\\u00e9', '\\u00E9']);
@@ -2262,10 +2347,27 @@ test('bundleExpectations forbids retired URLs and long branded originals only', 
     ],
     keep: [],
   };
-  const {required, forbidden} = bundleExpectations({brand, strings, code, noticeSections: ['# PhoneAgent notice\n\nbody']});
+  const {required, forbidden} = bundleExpectations({
+    brand,
+    strings,
+    code,
+    noticeSections: ['# PhoneAgent notice\n\nbody'],
+    licenses,
+  });
   assert.deepEqual(
     required.map(item => item.text),
-    ['PhoneAgent', 'https://example.com/privacy', 'https://example.com/terms', 'PhoneAgent is a fork.', '# PhoneAgent notice'],
+    [
+      'PhoneAgent',
+      'https://example.com/privacy',
+      'https://example.com/terms',
+      'PhoneAgent is a fork.',
+      '# PhoneAgent notice',
+      'Copyright (c) 2024 Someone',
+      'Permission is hereby granted, free of charge, to any person',
+      'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
+      'END OF TERMS AND CONDITIONS',
+      'Changes made by PhoneAgent:',
+    ],
   );
   assert.deepEqual(
     forbidden.map(item => item.text),
@@ -2290,6 +2392,37 @@ test('checkBundle reports missing required and present forbidden strings', () =>
   ]);
 });
 
+test('checkBundle requires the license texts, not just the notice headings', () => {
+  const realBrand = loadBrand(forkDir);
+  const noticeSections = renderNoticeSections(repoRoot, realBrand);
+  const expectations = bundleExpectations({
+    brand: realBrand,
+    strings: {rename: {}, rewrite: {}, keep: {}},
+    code: {replace: [], keep: []},
+    noticeSections,
+    licenses: realLicenses(),
+  });
+  const headingsOnly = JSON.stringify([
+    realBrand.displayName,
+    realBrand.privacyUrl,
+    realBrand.termsUrl,
+    ...noticeSections.map(section => section.split('\n')[0]),
+  ]);
+  const failures = checkBundle(headingsOnly, expectations).join('\n');
+  assert.match(failures, /lacks the PocketPal AI copyright notice/);
+  assert.match(failures, /lacks the MIT permission notice/);
+  assert.match(failures, /lacks the Apache License terms/);
+  assert.match(failures, /lacks the Loyal patch modification statement/);
+  assert.deepEqual(checkBundle(JSON.stringify(noticeSections.concat(realBrand.privacyUrl, realBrand.termsUrl)), expectations), []);
+});
+
+test('bundleExpectations fails loudly when a license text lacks its marker line', () => {
+  assert.throws(
+    () => bundleExpectations({brand, strings: {rename: {}, rewrite: {}, keep: {}}, code: {replace: [], keep: []}, noticeSections: [], licenses: {mit: 'MIT License\n', apache: licenses.apache}}),
+    /LICENSE has no line starting with "Copyright"/,
+  );
+});
+
 test('the real expectations reject upstream text', () => {
   const realBrand = loadBrand(forkDir);
   const expectations = bundleExpectations({
@@ -2297,6 +2430,7 @@ test('the real expectations reject upstream text', () => {
     strings: readJson(join(forkDir, 'brand', 'strings.json')),
     code: readJson(join(forkDir, 'brand', 'code.json')),
     noticeSections: renderNoticeSections(repoRoot, realBrand),
+    licenses: realLicenses(),
   });
   const upstreamText = [
     readFileSync(join(repoRoot, 'src', 'locales', 'en.json'), 'utf8'),
@@ -2304,6 +2438,7 @@ test('the real expectations reject upstream text', () => {
   ].join('\n');
   const failures = checkBundle(upstreamText, expectations).join('\n');
   assert.match(failures, /lacks the display name/);
+  assert.match(failures, /lacks the Apache License terms/);
   assert.match(failures, /still contains the retired URL/);
   assert.match(failures, /still contains the original English of onboarding\.screen1\.eyebrow/);
 });
@@ -2334,13 +2469,35 @@ export function bundleIncludes(bundle, text) {
 
 const unquote = literal => literal.replace(/^'([^']*)'$/, '$1');
 
-export function bundleExpectations({brand, strings, code, noticeSections}) {
+function lineStartingWith(text, prefix, source) {
+  const line = text
+    .split(/\r?\n/)
+    .map(item => item.trim())
+    .find(item => item.startsWith(prefix));
+  if (!line) {
+    throw new Error(`${source} has no line starting with ${JSON.stringify(prefix)}`);
+  }
+  return line;
+}
+
+export function bundleExpectations({brand, strings, code, noticeSections, licenses}) {
   const required = [
     {label: 'display name', text: brand.displayName},
     {label: 'privacy URL', text: brand.privacyUrl},
     {label: 'terms URL', text: brand.termsUrl},
     ...Object.entries(strings.rewrite).map(([key, entry]) => ({label: `rewritten ${key}`, text: render(entry.text, brand)})),
     ...noticeSections.map((section, index) => ({label: `notice section ${index + 1}`, text: section.split('\n')[0]})),
+    {label: 'PocketPal AI copyright notice', text: lineStartingWith(licenses.mit, 'Copyright', 'LICENSE')},
+    {label: 'MIT permission notice', text: lineStartingWith(licenses.mit, 'Permission is hereby granted', 'LICENSE')},
+    {
+      label: 'Apache License terms',
+      text: lineStartingWith(licenses.apache, 'TERMS AND CONDITIONS FOR USE', 'fork/licenses/apache-2.0.txt'),
+    },
+    {
+      label: 'Apache License end of terms',
+      text: lineStartingWith(licenses.apache, 'END OF TERMS AND CONDITIONS', 'fork/licenses/apache-2.0.txt'),
+    },
+    {label: 'Loyal patch modification statement', text: `Changes made by ${brand.displayName}:`},
   ];
   const forbidden = [];
   for (const entry of code.replace) {
@@ -2400,6 +2557,10 @@ const expectations = bundleExpectations({
   strings: readJson(join(forkDir, 'brand', 'strings.json')),
   code: readJson(join(forkDir, 'brand', 'code.json')),
   noticeSections: renderNoticeSections(repoRoot, brand),
+  licenses: {
+    mit: readFileSync(join(repoRoot, 'LICENSE'), 'utf8'),
+    apache: readFileSync(join(forkDir, 'licenses', 'apache-2.0.txt'), 'utf8'),
+  },
 });
 const failures = checkBundle(readFileSync(bundlePath, 'utf8'), expectations);
 
@@ -2420,7 +2581,7 @@ console.log('Bundle guard passed.');
 ```powershell
 $out = Join-Path $env:TEMP 'opencode\phoneagent-bundle'
 New-Item -ItemType Directory -Force "$out\assets" | Out-Null
-corepack yarn react-native bundle --platform android --dev false --minify false --entry-file index.js --bundle-output "$out\index.android.bundle" --assets-dest "$out\assets" --reset-cache
+node node_modules/react-native/cli.js bundle --platform android --dev false --minify false --entry-file index.js --bundle-output "$out\index.android.bundle" --assets-dest "$out\assets" --reset-cache
 node fork/scripts/check-bundle.mjs "$out\index.android.bundle"
 Select-String -Path "$out\index.android.bundle" -SimpleMatch "PhoneAgent Chat Export" | Select-Object -First 1
 ```
@@ -2465,7 +2626,7 @@ node fork/scripts/check-delta.mjs
 node fork/scripts/check-brand.mjs
 ```
 
-Expected: all pass; the delta guard reports two hooks. Update `fork/STATUS.md`, push, open the pull request, and follow the execution protocol.
+Expected: all pass; the delta guard reports two hooks. Update `fork/STATUS.md` and commit it (`git status --porcelain` prints nothing), then push, open the pull request, and follow the execution protocol.
 
 ---
 
@@ -2628,6 +2789,12 @@ const patches = readdirSync(join(forkDir, 'patches'))
     return {...patch, installed: installedVersion(patch.name)};
   });
 
+if (patches.some(patch => patch.installed !== patch.version)) {
+  console.error('fork postinstall: a fork patch was made for a different version than the installed package.');
+  console.error(patchFailureMessage(patches));
+  process.exit(1);
+}
+
 const result = spawnSync(
   process.execPath,
   [join(repoRoot, 'node_modules', 'patch-package', 'index.js'), '--patch-dir', 'fork/patches', '--error-on-fail'],
@@ -2669,14 +2836,21 @@ Check the bytes: `git diff origin/main -- scripts/postinstall.sh` shows only the
 - [ ] **Step 7: Run the postinstall through yarn, then prove idempotence and failure**
 
 ```powershell
+$bash = "$env:LOCALAPPDATA\hermes\git\bin\bash.exe"
+$env:npm_config_script_shell = $bash
 corepack yarn run postinstall
+$code = $LASTEXITCODE
+Remove-Item Env:\npm_config_script_shell
+"yarn run postinstall exit code: $code"
 node fork/scripts/postinstall.mjs
 Select-String -Path node_modules/llama.rn/vendor/llama.cpp/src/llama-model.cpp -SimpleMatch explicit-post | Select-Object -First 1
 ```
 
-Expected: both runs end with `fork postinstall: 1 fork patch(es) applied; the explicit-post marker is present.` and exit 0; the marker line prints.
+Expected: exit code 0; both runs end with `fork postinstall: 1 fork patch(es) applied; the explicit-post marker is present.` and exit 0; the marker line prints.
 
 Failure proof: rename `node_modules/llama.rn/vendor/llama.cpp/src/llama-graph.cpp` to `llama-graph.cpp.bak`, run `node fork/scripts/postinstall.mjs; $LASTEXITCODE`. Expected: patch-package reports the failure, the message names `llama.rn+0.13.0-rc.11.patch`, the installed version `0.13.0-rc.11`, and `fork/docs/maintaining.md#refresh-the-fork-patch`, and the exit code is not 0. Rename the file back and rerun; it passes again.
+
+Version proof: rename `fork/patches/llama.rn+0.13.0-rc.11.patch` to `llama.rn+0.13.0-rc.12.patch`, run `node fork/scripts/postinstall.mjs; $LASTEXITCODE`. Expected: `a fork patch was made for a different version`, the line `llama.rn+0.13.0-rc.12.patch targets llama.rn 0.13.0-rc.12; installed: 0.13.0-rc.11`, and a non-zero exit code, before patch-package runs. Rename it back; `git status --porcelain fork/patches` prints nothing.
 
 - [ ] **Step 8: Add the idempotence check to `checks`**
 
@@ -2702,7 +2876,7 @@ git commit -m "feat(fork): apply the Loyal runtime patch on install and guard it
 node fork/scripts/check-delta.mjs
 ```
 
-Expected: tests PASS; the delta guard reports three hooks. Update `fork/STATUS.md`, push, open the pull request, and follow the execution protocol. CI proves the install-time patch guard on Linux.
+Expected: tests PASS; the delta guard reports three hooks. Update `fork/STATUS.md` and commit it (`git status --porcelain` prints nothing), then push, open the pull request, and follow the execution protocol. CI proves the install-time patch guard on Linux.
 
 ---
 
@@ -2977,7 +3151,7 @@ git commit -m "feat(fork): set the PhoneAgent package, version, icon, and releas
 node fork/scripts/check-delta.mjs
 ```
 
-Expected: all pass; the delta guard reports five hooks. Update `fork/STATUS.md`, push, open the pull request, and follow the execution protocol. The full APK build first runs in Task 8.
+Expected: all pass; the delta guard reports five hooks. Update `fork/STATUS.md` and commit it (`git status --porcelain` prints nothing), then push, open the pull request, and follow the execution protocol. The full APK build first runs in Task 8.
 
 ---
 
@@ -3383,7 +3557,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fork-apk-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ startsWith(github.ref, 'refs/tags/v') && 'fork-apk-release' || format('fork-apk-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -3513,7 +3687,7 @@ git commit -m "ci(fork): build, guard, and upload the unsigned arm64 APK"
 node fork/scripts/check-delta.mjs
 ```
 
-Update `fork/STATUS.md`, push, and open the pull request. Then:
+Update `fork/STATUS.md` and commit it (`git status --porcelain` prints nothing), then push and open the pull request. Then:
 
 ```powershell
 gh pr checks <number> --repo utkarshq/phoneagent --watch --interval 60
@@ -3567,7 +3741,7 @@ gh api -X PUT "repos/utkarshq/phoneagent/rulesets/$id" --input "$dir\ruleset-app
 ((gh api repos/utkarshq/phoneagent/rules/branches/app | Out-String | ConvertFrom-Json) | Where-Object type -eq 'required_status_checks').parameters.required_status_checks | ConvertTo-Json -Compress
 ```
 
-Expected: the rule list includes `required_status_checks`, and the last command lists `checks` and `apk` with integration ID 15368. Then review and merge with `gh pr merge <number> --merge --delete-branch`.
+Expected: the rule list includes `required_status_checks`, and the last command lists `checks` and `apk` with integration ID 15368. Then review and merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 ---
 
@@ -3580,11 +3754,11 @@ The Anthropic builder writes the Kotlin hook and both docs; the GPT builder writ
 - Create: `fork/docs/maintaining.md`, `fork/docs/device-testing.md`, `fork/scripts/emulator-smoke.ps1`
 
 **Interfaces:**
-- Consumes: the `phoneagent-unsigned-apk` artifact of this pull request's `apk` run (Task 8); `fork/brand/brand.json` (Task 4).
+- Consumes: the `phoneagent-unsigned-apk` artifacts (Task 8) of this pull request's `apk` run and, as the control without the hook, of Task 8's pull request; `fork/brand/brand.json` (Task 4).
 - Produces:
   - `fork/docs/maintaining.md` with the section `## Upstream services in fork builds`. Task 11 adds the procedures above it.
   - `fork/docs/device-testing.md` with the section `## Emulator smoke test`. Task 11 adds device sections; Task 13 follows it.
-  - `fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -Avd <name> [-OutDir <dir>] [-Package <id>] [-Port <n>] [-CheckServices] [-Screenshots] [-KeepRunning]`: exit 0 and `Smoke test passed.` on success; a thrown error (exit 1) naming the failed step otherwise. `-Screenshots` writes `app-info.png`, `notices-1.png`, `notices-2.png`, and `launcher.png` to `-OutDir`.
+  - `fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -Avd <name> [-OutDir <dir>] [-Package <id>] [-Port <n>] [-ApiLevel <n>] [-CheckServices] [-Screenshots] [-KeepRunning]`: exit 0 and `Smoke test passed.` on success; a thrown error (exit 1) naming the failed step otherwise. `-Screenshots` writes `app-info.png`, `notices-1.png`, `notices-2.png`, and `launcher.png` to `-OutDir`.
 
 - [ ] **Step 1: Branch**
 
@@ -3678,7 +3852,7 @@ Accepted for sub-project A: the store wording in the App Check errors, the empty
 
 ## Emulator smoke test
 
-`fork/scripts/emulator-smoke.ps1` proves that a signed APK installs, cold-starts twice in airplane mode without a fatal log entry, and shows the PhoneAgent name. Run it on every APK before you release it, and after changes to `MainApplication.kt`, the Gradle files, the fork patch, or `fork/brand/`.
+`fork/scripts/emulator-smoke.ps1` proves that a signed APK installs, cold-starts twice with no network without a fatal log entry, and shows the PhoneAgent name. Run it on every APK before you release it, and after changes to `MainApplication.kt`, the Gradle files, the fork patch, or `fork/brand/`.
 
 You need Windows PowerShell 5.1 or later, `ANDROID_HOME`, a JDK 17 in `JAVA_HOME`, and an AVD with the Android 16 (API 36) `google_apis` x86_64 image. These images run arm64-only apps through ARM translation, which is why release APKs use legacy JNI packaging. Create an AVD once:
 
@@ -3711,11 +3885,12 @@ APKs signed with different keys cannot replace each other, so the smoke test uni
 powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -Avd PhoneAgentApi36
 ```
 
-- Without switches: a fresh install, then two cold starts in airplane mode. Each must show `Welcome to PhoneAgent` on the first onboarding screen and leave no `FATAL EXCEPTION`, Firebase, or SoLoader error in the log and nothing in the crash buffer.
-- `-CheckServices`: turns airplane mode off, skips onboarding, submits the feedback form on App Info and expects the App Check error from the services table in `fork/docs/maintaining.md`, then opens the Pals screen and checks that the app keeps running. It stops with "Inconclusive" when the emulator has no internet access.
+- First, the device check: the emulator on the port must run the AVD named by `-Avd` at API level `-ApiLevel` (default 36). Otherwise the script stops before it changes anything, and `device.txt` in `-OutDir` records what it found.
+- Without switches: a fresh install, then two cold starts with airplane mode on and Wi-Fi and mobile data off. Before each start the script checks that Android reports no default network and that a ping fails. Each start must show `Welcome to PhoneAgent` on the first onboarding screen and leave no `FATAL EXCEPTION`, Firebase, or SoLoader error in the log and nothing in the crash buffer.
+- `-CheckServices`: restores the network settings, skips onboarding, submits the feedback form on App Info and expects the App Check error from the services table in `fork/docs/maintaining.md`, then opens the Pals screen, waits for its bottom action bar, and checks that the app keeps running. It stops with "Inconclusive" when the emulator has no internet access.
 - `-Screenshots`: saves `app-info.png`, `notices-1.png`, `notices-2.png`, and `launcher.png`.
 
-The script boots the AVD on port 5554 unless an emulator already runs there, and shuts down an emulator it started unless you pass `-KeepRunning`. It writes logs, screen dumps, and screenshots to `-OutDir` (default: `phoneagent-smoke` in the temp folder).
+The script boots the AVD on port 5554 unless an emulator already runs there, restores the network settings it changed, and shuts down an emulator it started unless you pass `-KeepRunning`. It writes logs, screen dumps, and screenshots to `-OutDir` (default: `phoneagent-smoke` in the temp folder).
 ````
 
 - [ ] **Step 7: Write `fork/scripts/emulator-smoke.ps1` (GPT builder)**
@@ -3728,10 +3903,12 @@ ASCII only: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page.
 Smoke-tests a signed PhoneAgent APK on an Android emulator.
 
 .DESCRIPTION
-Installs the APK fresh and cold-starts it twice in airplane mode. Fails on a fatal log entry, a
-crash-buffer entry, or a missing "Welcome to <display name>" onboarding title. -CheckServices also
-checks how upstream services fail in fork builds; -Screenshots saves the screens that releases are
-checked against. See fork/docs/device-testing.md.
+Refuses to touch a device that is not the named AVD at the expected API level. Installs the APK
+fresh and cold-starts it twice with every network off (airplane mode, Wi-Fi, and mobile data,
+checked before each start). Fails on a fatal log entry, a crash-buffer entry, or a missing
+"Welcome to <display name>" onboarding title. -CheckServices also checks how upstream services fail
+in fork builds; -Screenshots saves the screens that releases are checked against. See
+fork/docs/device-testing.md.
 
 .EXAMPLE
 powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk phoneagent-test.apk -Avd PhoneAgentApi36 -CheckServices
@@ -3743,6 +3920,7 @@ param(
   [string] $OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'phoneagent-smoke'),
   [string] $Package = 'io.github.utkarshq.phoneagent',
   [int] $Port = 5554,
+  [int] $ApiLevel = 36,
   [switch] $CheckServices,
   [switch] $Screenshots,
   [switch] $KeepRunning
@@ -3765,6 +3943,7 @@ $activity = "$Package/com.pocketpal.MainActivity"
 $env:ANDROID_SERIAL = "emulator-$Port"
 $script:screenSize = $null
 $startedEmulator = $false
+$networkBefore = $null
 
 function Invoke-Adb {
   param([string[]] $Arguments, [switch] $AllowFailure)
@@ -3901,6 +4080,38 @@ function Assert-AppHealthy {
   if ($crash.Count -gt 0) { throw "${Step}: the crash log buffer has entries, starting with: $($crash[0])" }
 }
 
+function Get-GlobalSetting {
+  param([string] $Name)
+  return "$(Invoke-Adb @('shell', 'settings', 'get', 'global', $Name) -AllowFailure)".Trim()
+}
+
+function Set-Offline {
+  $script:networkBefore = @{wifi = (Get-GlobalSetting 'wifi_on'); data = (Get-GlobalSetting 'mobile_data')}
+  Invoke-Adb @('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable') | Out-Null
+  Invoke-Adb @('shell', 'svc', 'wifi', 'disable') -AllowFailure | Out-Null
+  Invoke-Adb @('shell', 'svc', 'data', 'disable') -AllowFailure | Out-Null
+  Start-Sleep -Seconds 5
+}
+
+function Restore-Network {
+  if ($null -eq $script:networkBefore) { return }
+  Invoke-Adb @('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable') -AllowFailure | Out-Null
+  if ($script:networkBefore.wifi -eq '1') { Invoke-Adb @('shell', 'svc', 'wifi', 'enable') -AllowFailure | Out-Null }
+  if ($script:networkBefore.data -eq '1') { Invoke-Adb @('shell', 'svc', 'data', 'enable') -AllowFailure | Out-Null }
+  $script:networkBefore = $null
+  Start-Sleep -Seconds 5
+}
+
+function Assert-Offline {
+  param([string] $Step)
+  $default = "$(Invoke-Adb @('shell', 'dumpsys', 'connectivity') | Select-String -SimpleMatch 'Active default network:' | Select-Object -First 1)".Trim()
+  $probe = (Invoke-Adb @('shell', 'ping', '-c', '1', '-W', '3', '8.8.8.8') -AllowFailure) -join ' '
+  if ($default -ne 'Active default network: none' -or $probe -match 'bytes from') {
+    throw "${Step}: the emulator still has a usable network ($default; ping: $probe)"
+  }
+  Write-Host "  ${Step}: $default; ping fails"
+}
+
 try {
   if ("$(Invoke-Adb @('get-state') -AllowFailure)".Trim() -ne 'device') {
     Write-Host "Starting AVD $Avd on port $Port"
@@ -3910,33 +4121,39 @@ try {
   }
   Wait-Until { "$(Invoke-Adb @('get-state') -AllowFailure)".Trim() -eq 'device' } 300 "The emulator did not connect within 5 minutes; see $OutDir\emulator.log"
   Wait-Until { "$(Invoke-Adb @('shell', 'getprop', 'sys.boot_completed') -AllowFailure)".Trim() -eq '1' } 600 'The emulator did not finish booting within 10 minutes'
-  Write-Host "Emulator $env:ANDROID_SERIAL is ready"
+
+  $avdName = "$(@(Invoke-Adb @('emu', 'avd', 'name')) | Where-Object { $_.Trim() -and $_.Trim() -ne 'OK' } | Select-Object -First 1)".Trim()
+  $sdk = "$(Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk'))".Trim()
+  [IO.File]::WriteAllText((Join-Path $OutDir 'device.txt'), "serial=$env:ANDROID_SERIAL avd=$avdName sdk=$sdk`n")
+  if ($avdName -ne $Avd) { throw "$env:ANDROID_SERIAL runs AVD '$avdName', not '$Avd'. Nothing was changed on it." }
+  if ($sdk -ne "$ApiLevel") { throw "$env:ANDROID_SERIAL runs API level $sdk, not $ApiLevel. Nothing was changed on it." }
+  Write-Host "Device: $env:ANDROID_SERIAL, AVD $avdName, API level $sdk"
 
   Invoke-Adb @('uninstall', $Package) -AllowFailure | Out-Null
   $install = Invoke-Adb @('install', $Apk)
   if (-not ($install -match '^Success')) { throw "adb install did not report Success: $($install -join ' ')" }
 
-  Invoke-Adb @('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable') | Out-Null
+  Set-Offline
   foreach ($run in 1, 2) {
     $step = "cold start $run"
+    Assert-Offline $step
     Start-App $step
     Find-UiNode "Welcome to $displayName" -TimeoutSeconds 120 | Out-Null
     Start-Sleep -Seconds 10
     Assert-AppHealthy $step
-    Write-Host "Passed: $step in airplane mode"
+    Write-Host "Passed: $step with no network"
   }
 
   if ($CheckServices -or $Screenshots) {
-    Invoke-Adb @('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable') | Out-Null
-    Start-Sleep -Seconds 5
+    Restore-Network
     Start-App 'skip onboarding'
     Invoke-UiTap 'onboarding-skip'
-    Find-UiNode 'menu-button' | Out-Null
+    Find-UiNode 'Open drawer' | Out-Null
   }
 
   if ($Screenshots) {
     Start-App 'app info'
-    Invoke-UiTap 'menu-button'
+    Invoke-UiTap 'Open drawer'
     Invoke-UiTap 'App Info'
     Find-UiNode $displayName | Out-Null
     Find-UiNode 'is an unofficial fork of PocketPal AI' -Contains | Out-Null
@@ -3952,7 +4169,7 @@ try {
 
   if ($CheckServices) {
     Start-App 'feedback'
-    Invoke-UiTap 'menu-button'
+    Invoke-UiTap 'Open drawer'
     Invoke-UiTap 'App Info'
     Invoke-UiTap 'Sharing your thoughts' -Scroll
     Invoke-UiTap 'e.g., summarization, roleplay, etc.'
@@ -3969,9 +4186,10 @@ try {
     if ($message -notlike 'App verification failed.*') { throw "Feedback showed '$message' instead of the App Check error" }
     Write-Host "Passed: feedback fails gracefully: $message"
     Start-App 'pals'
-    Invoke-UiTap 'menu-button'
+    Invoke-UiTap 'Open drawer'
     Invoke-UiTap 'drawer-item-pals'
-    Start-Sleep -Seconds 10
+    Find-UiNode 'bottom-action-search' -TimeoutSeconds 60 | Out-Null
+    Start-Sleep -Seconds 5
     Assert-AppHealthy 'pals'
     Write-Host 'Passed: the Pals screen opens without PalsHub configuration'
   }
@@ -3986,7 +4204,7 @@ try {
   }
   Write-Host "Smoke test passed. Output: $OutDir"
 } finally {
-  Invoke-Adb @('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable') -AllowFailure | Out-Null
+  Restore-Network
   if ($startedEmulator -and -not $KeepRunning) {
     Invoke-Adb @('emu', 'kill') -AllowFailure | Out-Null
   }
@@ -4022,7 +4240,9 @@ git commit -m "feat(fork): start without Firebase, record upstream services, add
 node fork/scripts/check-delta.mjs
 ```
 
-Expected: tests and the brand guard pass; the delta guard reports six hooks. Update `fork/STATUS.md` (PA-FND-009 `in review`), commit, push, and open the pull request.
+Expected: tests and the brand guard pass; the delta guard reports six hooks.
+
+Reviews come next, before anything runs on the emulator: GPT reviews the hook and the docs; the Anthropic reviewer (a different model from the builder's) reviews `emulator-smoke.ps1`, in particular that it changes nothing on a device before the AVD and API checks pass, uninstalls only `-Package`, and restores the network settings it changed. Fix CRITICAL and HIGH findings and get them re-reviewed. Then update `fork/STATUS.md` (PA-FND-009 `in review`), commit, push, and open the pull request with both review records.
 
 - [ ] **Step 9: CI**
 
@@ -4034,36 +4254,66 @@ Expected: `checks` passes; `apk` builds (the hook can change the APK), compiles 
 
 - [ ] **Step 10: Runtime gate on the emulator (orchestrator)**
 
-Download and sign this pull request's APK with a throwaway key:
+Download this pull request's APK and, as a control, the APK that Task 8's pull request built without the hook, and sign both with a throwaway key:
 
 ```powershell
 $work = Join-Path $env:TEMP 'opencode\phoneagent-pr9'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $work | Out-Null
-$run = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --branch feature/PA-FND-009-app-check --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+New-Item -ItemType Directory -Force "$work\control" | Out-Null
+$sha = git rev-parse HEAD
+$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --branch feature/PA-FND-009-app-check --status success --limit 20 --json databaseId,headSha | Out-String | ConvertFrom-Json) | Where-Object headSha -eq $sha | Select-Object -First 1).databaseId
+if (-not $run) { throw "No successful apk run for $sha yet" }
 gh run download $run --repo utkarshq/phoneagent -n phoneagent-unsigned-apk -D $work
+$controlRun = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --branch feature/PA-FND-008-apk --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+gh run download $controlRun --repo utkarshq/phoneagent -n phoneagent-unsigned-apk -D "$work\control"
 $tools = Join-Path $env:ANDROID_HOME 'build-tools\37.0.0'
 $env:PHONEAGENT_TEST_KEY_PASSWORD = 'throwaway-test-key'
 & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$work\test-key.p12" -storetype PKCS12 -alias test -keyalg RSA -keysize 2048 -validity 2 -dname CN=phoneagent-test -storepass:env PHONEAGENT_TEST_KEY_PASSWORD
 & "$tools\zipalign.exe" -P 16 -f 4 "$work\app-prod-release-unsigned.apk" "$work\aligned.apk"
 & "$env:JAVA_HOME\bin\java.exe" -jar "$tools\lib\apksigner.jar" sign --ks "$work\test-key.p12" --ks-pass env:PHONEAGENT_TEST_KEY_PASSWORD --out "$work\phoneagent-test.apk" "$work\aligned.apk"
+& "$tools\zipalign.exe" -P 16 -f 4 "$work\control\app-prod-release-unsigned.apk" "$work\control\aligned.apk"
+& "$env:JAVA_HOME\bin\java.exe" -jar "$tools\lib\apksigner.jar" sign --ks "$work\test-key.p12" --ks-pass env:PHONEAGENT_TEST_KEY_PASSWORD --out "$work\phoneagent-control.apk" "$work\control\aligned.apk"
 Remove-Item Env:\PHONEAGENT_TEST_KEY_PASSWORD
+Get-ChildItem $work -Filter 'phoneagent-*.apk' | Select-Object Name, Length
 ```
 
-Run the smoke test on the owner's API 36 AVD from the earlier Loyal tests. If that kit is gone, create `PhoneAgentApi36` as in `fork/docs/device-testing.md` and use it with the default AVD home.
+Expected: `phoneagent-control.apk` and `phoneagent-test.apk`. Run the smoke test on the owner's API 36 AVD from the earlier Loyal tests, and keep the emulator running for the control. If that kit is gone, create `PhoneAgentApi36` as in `fork/docs/device-testing.md`, use it with the default AVD home, and use that name for `$avd`.
 
 ```powershell
+$work = Join-Path $env:TEMP 'opencode\phoneagent-pr9'
 $kit = "$env:USERPROFILE\.copilot\session-state\7de3e44c-eb2b-447f-8b66-d8eed0bb2491\files\pocketpal-emulator-test"
 $env:ANDROID_AVD_HOME = "$kit\avd"
 $env:ANDROID_USER_HOME = "$kit\android-user"
-powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk "$work\phoneagent-test.apk" -Avd PocketPalLoyalApi36 -CheckServices -OutDir "$work\smoke"
+$avd = 'PocketPalLoyalApi36'
+powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk "$work\phoneagent-test.apk" -Avd $avd -CheckServices -KeepRunning -OutDir "$work\smoke"
+"smoke test exit code: $LASTEXITCODE"
 ```
 
-Expected: `Passed: cold start 1 in airplane mode`, `Passed: cold start 2 in airplane mode`, `Passed: feedback fails gracefully: App verification failed. Feedback submission is only available for official builds from Google Play Store.`, `Passed: the Pals screen opens without PalsHub configuration`, and `Smoke test passed.` A script defect goes back to the GPT builder on this branch; an app defect follows the escalation rules. "Inconclusive" means the emulator has no internet; record it in the pull request and rely on Step 4 for that row.
+Expected: `Device: emulator-5554, AVD PocketPalLoyalApi36, API level 36`, `Passed: cold start 1 with no network`, `Passed: cold start 2 with no network`, `Passed: feedback fails gracefully: App verification failed. Feedback submission is only available for official builds from Google Play Store.`, `Passed: the Pals screen opens without PalsHub configuration`, `Smoke test passed.`, and exit code `0`. A script defect goes back to the GPT builder on this branch, and the fix is re-reviewed before the script runs again; an app defect follows the escalation rules. "Inconclusive" means the emulator has no internet; record it in the pull request and rely on Step 4 for that row.
 
-- [ ] **Step 11: Review and merge**
+Then the control, on the same emulator:
 
-Put the smoke-test output in the pull request body. Reviews: GPT reviews the hook and the docs; the Anthropic reviewer reviews `emulator-smoke.ps1`. Then set PA-FND-009 to `done` and merge with `gh pr merge <number> --merge --delete-branch`.
+```powershell
+$work = Join-Path $env:TEMP 'opencode\phoneagent-pr9'
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$env:ANDROID_SERIAL = 'emulator-5554'
+& $adb emu avd name
+& $adb uninstall io.github.utkarshq.phoneagent
+& $adb install "$work\phoneagent-control.apk"
+& $adb logcat -b all -c
+& $adb shell am start -W -n io.github.utkarshq.phoneagent/com.pocketpal.MainActivity
+Start-Sleep -Seconds 30
+"pid: [$(& $adb shell pidof io.github.utkarshq.phoneagent)]"
+& $adb logcat -d -b crash | Select-String -SimpleMatch 'Default FirebaseApp is not initialized' | Select-Object -First 1 | ForEach-Object Line
+& $adb uninstall io.github.utkarshq.phoneagent
+& $adb emu kill
+```
+
+Expected: the AVD name from the smoke test, then `OK`; `pid: []`, because the app without the hook died at startup; and one crash-buffer line with `java.lang.IllegalStateException: Default FirebaseApp is not initialized in this process io.github.utkarshq.phoneagent`. That line is the evidence that the fork needs the hook, and PA-UP-001 quotes it. If the app is still running or the line is missing, stop: save `& $adb logcat -d -b crash` and report to the owner, because the hook's reason in spec §2 did not reproduce.
+
+- [ ] **Step 11: Merge**
+
+Put the smoke-test output, `device.txt`, and the control's crash line in the pull request body. Then set PA-FND-009 to `done`, commit, push, and merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 ---
 
@@ -4081,7 +4331,7 @@ Nobody pushes a `v*` tag before Task 12 has created the protected `release` envi
   - `release.mjs`: `extractChangelogSection(markdown, versionName): string` (throws when missing or empty), `checkReleaseRules({tag, version, onFirstParent, published}): string[]` where `version` is a `computeVersion()` result and `published` is `Array<{tag, versionCode}>`, `releaseNotes({section, version, certSha256, displayName}): string` (throws unless `certSha256` is 64 lowercase hex characters).
   - `check-release.mjs --tag <tag> [--commit <ref, default HEAD>] [--app-ref <ref, default origin/app>] [--repo <owner/name, default utkarshq/phoneagent>] [--cert-sha256 <hex> --notes-out <file>] [--github-output]`: exit 0 on pass, 1 on a failed rule, 2 on bad usage. `--github-output` appends `version-name`, `version-code`, and `display-name`.
   - `sign-apk.sh --in <unsigned APK> --out <signed APK> --keystore <PKCS#12 file>`, password from `RELEASE_KEYSTORE_PASSWORD`, key alias `phoneagent`.
-  - Jobs `release-check` and `release` in `fork-apk.yml`. Task 12 creates the `release` environment, its secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`, and the variable `RELEASE_CERT_SHA256` (64 lowercase hex characters, apksigner's format). Task 11 writes `fork/docs/maintaining.md#release`.
+  - Jobs `release-check` and `release` in `fork-apk.yml`; `release` reruns the release guard before it publishes. Task 12 creates the `release` environment, its secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`, and the variable `RELEASE_CERT_SHA256` (64 lowercase hex characters, apksigner's format). Task 11 writes `fork/docs/maintaining.md#release`.
 
 - [ ] **Step 1: Branch**
 
@@ -4166,6 +4416,17 @@ test('checkReleaseRules ignores the release of the same tag and compares every o
   ];
   assert.deepEqual(checkReleaseRules({tag: 'v1.25.1-fork.2', version, onFirstParent: true, published}), [
     'versionCode 16302 is not greater than 16401 of the published release v1.26.0-fork.1',
+  ]);
+});
+
+test('with two tags outstanding, the one that publishes second must have the higher versionCode', () => {
+  const third = {...version, forkRevision: 3, versionCode: 16303, versionName: '1.25.1-fork.3'};
+  const before = [{tag: 'v1.25.1-fork.1', versionCode: 16301}];
+  assert.deepEqual(checkReleaseRules({tag: 'v1.25.1-fork.2', version, onFirstParent: true, published: before}), []);
+  assert.deepEqual(checkReleaseRules({tag: 'v1.25.1-fork.3', version: third, onFirstParent: true, published: before}), []);
+  const afterThird = [...before, {tag: 'v1.25.1-fork.3', versionCode: 16303}];
+  assert.deepEqual(checkReleaseRules({tag: 'v1.25.1-fork.2', version, onFirstParent: true, published: afterThird}), [
+    'versionCode 16302 is not greater than 16303 of the published release v1.25.1-fork.3',
   ]);
 });
 
@@ -4322,16 +4583,19 @@ const onFirstParent = git(['rev-list', '--first-parent', options.appRef]).split(
 
 const published = [];
 try {
-  const releases = JSON.parse(
-    execFileSync('gh', ['release', 'list', '--repo', options.repo, '--limit', '1000', '--json', 'tagName,isDraft'], {
-      encoding: 'utf8',
-    }),
-  );
-  for (const release of releases.filter(item => !item.isDraft && item.tagName !== options.tag)) {
+  const tags = execFileSync(
+    'gh',
+    ['api', '--paginate', `repos/${options.repo}/releases?per_page=100`, '--jq', '.[] | select(.draft | not) | .tag_name'],
+    {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
+  )
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  for (const tagName of tags.filter(name => name !== options.tag)) {
     try {
-      published.push({tag: release.tagName, versionCode: versionAt(`refs/tags/${release.tagName}`).versionCode});
+      published.push({tag: tagName, versionCode: versionAt(`refs/tags/${tagName}`).versionCode});
     } catch (error) {
-      failures.push(`Cannot read fork/version.properties at the published release ${release.tagName}: ${error.message}`);
+      failures.push(`Cannot read fork/version.properties at the published release ${tagName}: ${error.message}`);
     }
   }
 } catch (error) {
@@ -4472,10 +4736,6 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
     defaults:
       run:
         shell: bash
-    outputs:
-      version-name: ${{ steps.guard.outputs.version-name }}
-      version-code: ${{ steps.guard.outputs.version-code }}
-      display-name: ${{ steps.guard.outputs.display-name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -4487,14 +4747,13 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
           node-version-file: .nvmrc
 
       - name: Release guard
-        id: guard
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
         run: |
           node fork/scripts/check-release.mjs --tag "$TAG" --app-ref origin/app --repo "$GITHUB_REPOSITORY" \
-            --cert-sha256 "$CERT_SHA256" --notes-out "$RUNNER_TEMP/release-notes.md" --github-output
+            --cert-sha256 "$CERT_SHA256" --notes-out "$RUNNER_TEMP/release-notes.md"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -4515,25 +4774,29 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
         shell: bash
     env:
       TAG: ${{ github.ref_name }}
-      VERSION_NAME: ${{ needs.release-check.outputs.version-name }}
-      VERSION_CODE: ${{ needs.release-check.outputs.version-code }}
-      DISPLAY_NAME: ${{ needs.release-check.outputs.display-name }}
       CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Release guard, again right before publishing
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node fork/scripts/check-release.mjs --tag "$TAG" --app-ref origin/app --repo "$GITHUB_REPOSITORY" \
+            --cert-sha256 "$CERT_SHA256" --notes-out "$RUNNER_TEMP/release-notes.md" --github-output
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: phoneagent-unsigned-apk
           path: ${{ runner.temp }}/unsigned
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: phoneagent-release-notes
-          path: ${{ runner.temp }}/notes
 
       - name: Select the preinstalled JDK 17
         run: |
@@ -4542,12 +4805,16 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
 
       - name: Check the unsigned APK
+        env:
+          VERSION_NAME: ${{ steps.guard.outputs.version-name }}
+          VERSION_CODE: ${{ steps.guard.outputs.version-code }}
         run: |
           bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/unsigned/app-prod-release-unsigned.apk" \
             --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
 
       - name: Sign
         env:
+          VERSION_NAME: ${{ steps.guard.outputs.version-name }}
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
@@ -4560,6 +4827,9 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
             --out "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" --keystore "$keystore"
 
       - name: Check the signed APK
+        env:
+          VERSION_NAME: ${{ steps.guard.outputs.version-name }}
+          VERSION_CODE: ${{ steps.guard.outputs.version-code }}
         run: |
           bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" \
             --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" --cert-sha256 "$CERT_SHA256"
@@ -4567,16 +4837,18 @@ Append under `jobs:`, after the `apk` job. Both jobs run only for pushed `v*` ta
       - name: Publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.guard.outputs.version-name }}
+          DISPLAY_NAME: ${{ steps.guard.outputs.display-name }}
         run: |
           cd "$RUNNER_TEMP/dist"
           apk="phoneagent-$VERSION_NAME-arm64-v8a.apk"
           sha256sum "$apk" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release create "$TAG" "$apk" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "$DISPLAY_NAME $VERSION_NAME" --notes-file "$RUNNER_TEMP/notes/release-notes.md"
+            --title "$DISPLAY_NAME $VERSION_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
 ```
 
-Why it is shaped this way (spec §4): `release-check` needs full history and runs without secrets; `release` runs no install or build step, is the only job with `contents: write`, and gets the secrets only in the `Sign` step. The owner's approval of the `release` environment is the authorization boundary, because a tag runs the workflow file of the tagged commit.
+Why it is shaped this way (spec §4): `release-check` needs full history and runs without secrets, so a bad tag fails before the owner is asked to approve, and its `phoneagent-release-notes` artifact lets the owner read the notes first. `release` runs no dependency install or build step, is the only job with `contents: write`, and gets the secrets only in the `Sign` step. Tag runs share the concurrency group `fork-apk-release` (Task 8), so one release at a time goes from validation to publication; a third tag pushed while one run waits cancels the older waiting run, which then needs a full re-run. `release` runs the release guard again just before it publishes, so a re-run of only the failed `release` job never relies on an older check, and of two outstanding tags the one that publishes second must have the higher versionCode. The owner's approval of the `release` environment is the authorization boundary, because a tag runs the workflow file of the tagged commit.
 
 - [ ] **Step 8: Commit, push, and open the pull request**
 
@@ -4595,7 +4867,11 @@ gh pr checks <number> --repo utkarshq/phoneagent --watch --interval 60
 
 Expected: `checks` passes; `apk` builds (this pull request changes `fork-apk.yml`), passes the APK guard, and uploads `phoneagent-unsigned-apk`; `release-check` and `release` are skipped. A workflow syntax error shows as a failed run with "Invalid workflow file"; fix it on this branch.
 
-- [ ] **Step 9: Rehearse signing with this pull request's APK**
+- [ ] **Step 9: Review**
+
+Before anything runs with a key, the Anthropic reviewer (not the builder's model) reviews `git diff origin/app...HEAD` against this task and spec §4 "Signing", "Releases", and the release-guard row of §2 "Guards". Fix CRITICAL and HIGH findings and get them re-reviewed; rerun Step 8 for affected files.
+
+- [ ] **Step 10: Rehearse signing with this pull request's APK**
 
 In the local environment (JDK 17 first on `PATH`), with a throwaway key that uses the release alias:
 
@@ -4619,11 +4895,11 @@ $w = $work -replace '\\', '/'
 Remove-Item Env:\RELEASE_KEYSTORE_PASSWORD
 ```
 
-Expected, in order: `Signed: .../signed.apk` after apksigner's verification; `APK guard passed`; exit 1 with `Expected exactly one signer with certificate SHA-256 000...`; exit 1 with `Expected an unsigned APK`; exit 1 with `Refusing to overwrite`. Put the output in the pull request body. A failure here goes back to the builder on this branch.
+Expected, in order: `Signed: .../signed.apk` after apksigner's verification; `APK guard passed`; exit 1 with `Expected exactly one signer with certificate SHA-256 000...`; exit 1 with `Expected an unsigned APK`; exit 1 with `Refusing to overwrite`. Put the output in the pull request body. A failure here goes back to the builder on this branch, and the fix is reviewed before the rehearsal runs again.
 
-- [ ] **Step 10: Review and merge**
+- [ ] **Step 11: Merge**
 
-The Anthropic reviewer (not the builder's model) reviews `git diff origin/app...HEAD` against this task and spec §4 "Signing", "Releases", and the release-guard row of §2 "Guards". Fix CRITICAL and HIGH findings, rerun Steps 8 and 9 for affected files, then merge with `gh pr merge <number> --merge --delete-branch`.
+Merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 ---
 
@@ -4857,10 +5133,17 @@ The upstream watch (`.github/workflows/fork-upstream-watch.yml`) runs every Mond
    git diff --name-status origin/main upstream/main -- .github/workflows/
    ```
 
-   Read every added or changed workflow. If a new one runs on `push` or `schedule`, follow [Disable a new upstream workflow](#disable-a-new-upstream-workflow) around steps 2 and 3.
-2. Update the fork's `main`, never with `--force`: `gh repo sync utkarshq/phoneagent --branch main`.
+   Read every added or changed workflow and its `on:` triggers. A new workflow is safe to bring in only when its triggers are `workflow_dispatch`, or `push` and `pull_request` limited to `main`: those never fire on fork branches. For any other trigger (another branch filter, no branch filter, `schedule`, `pull_request_target`, `issues`, and so on), stop and ask the owner before step 2.
+2. Update the fork's `main` with Actions off, so that no upstream workflow runs on the push that `gh repo sync` makes. Never pass `--force`:
+
+   ```powershell
+   gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false
+   gh repo sync utkarshq/phoneagent --branch main
+   ```
+
 3. `git fetch origin`, then `git rev-parse origin/main upstream/main`. The two hashes must be equal; `gh repo sync` does not update local refs.
-4. Read upstream's version and create the sync branch:
+4. [Check the upstream workflows](#check-the-upstream-workflows). Only when that check passes, turn Actions on: `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=true -f allowed_actions=all`. Events from while Actions were off never run.
+5. Read upstream's version and create the sync branch:
 
    ```powershell
    git show origin/main:android/app/build.gradle | Select-String 'versionCode|versionName'
@@ -4869,36 +5152,34 @@ The upstream watch (`.github/workflows/fork-upstream-watch.yml`) runs every Mond
    ```
 
    If upstream's version did not change since the last sync, name the branch `sync/<versionName>-<yyyymmdd>`.
-5. Resolve conflicts, then adapt the fork:
-   - If upstream changed its version, set `upstreamVersionName` and `upstreamVersionCode` in `fork/version.properties` and reset `forkRevision` to `1`. Gradle fails until they match.
-   - Run `corepack yarn install --frozen-lockfile --non-interactive`. If the patch guard fails, [refresh the fork patch](#refresh-the-fork-patch).
+6. Resolve conflicts, then adapt the fork:
+   - If upstream changed its version, set `upstreamVersionName` and `upstreamVersionCode` in `fork/version.properties`, reset `forkRevision` to `1`, and add a `## <upstreamVersionName>-fork.1` section at the top of `fork/CHANGELOG.md` with at least `- Based on PocketPal AI <upstreamVersionName>.` Gradle fails until the versions match, and the fork tests fail without a non-empty section for the current version.
+   - Install: on Windows, the [Windows install](building.md#install); elsewhere `corepack yarn install --frozen-lockfile --non-interactive`. If the patch guard fails, [refresh the fork patch](#refresh-the-fork-patch).
    - Run `node fork/scripts/check-brand.mjs` and update `fork/brand/strings.json` or `fork/brand/code.json` for each finding: the new English text, a new count, or a new `rename`, `rewrite`, or `keep` entry.
-   - Commit, then run `node fork/scripts/check-delta.mjs` and update `fork/DELTA.md`. Disable each new upstream workflow with `gh workflow disable <file name> --repo utkarshq/phoneagent` and list it.
+   - Commit, then run `node fork/scripts/check-delta.mjs` and update `fork/DELTA.md`, listing each new upstream workflow under `## Disabled upstream workflows`.
    - If the merge changed a file named in the last column of [Upstream services in fork builds](#upstream-services-in-fork-builds), recheck that row and run the emulator smoke test with `-CheckServices` ([device-testing.md](device-testing.md#emulator-smoke-test)).
    - Run `corepack yarn lint`, `corepack yarn typecheck`, `corepack yarn test`, and `node fork/scripts/test.mjs`.
-6. Push the branch and open a pull request into `app` whose body says `Closes #<issue number>`. CI runs `checks` and always builds the APK for `sync/*` branches.
-7. Merge with `gh pr merge <number> --merge --delete-branch`. Never squash. [Release](#release) if wanted.
+7. Push the branch and open a pull request into `app` whose body says `Closes #<issue number>`. CI runs `checks` and always builds the APK for `sync/*` branches.
+8. Merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`. Never squash. Then [check the upstream workflows](#check-the-upstream-workflows) again: a new workflow registers once it reaches `app`, the default branch, and must be disabled before anything else happens. [Release](#release) if wanted.
 
-### Disable a new upstream workflow
+### Check the upstream workflows
 
-Workflows on `main` run for pushes to `main`, including the push that `gh repo sync` makes.
+```powershell
+gh api repos/utkarshq/phoneagent/actions/workflows --jq '.workflows[] | [.path, .state] | @tsv'
+git ls-tree --name-only origin/main .github/workflows/
+```
 
-1. Turn Actions off: `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`.
-2. Do sync steps 2 and 3.
-3. Turn Actions on: `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=true -f allowed_actions=all`. Events from while Actions were off never run.
-4. Run `gh api repos/utkarshq/phoneagent/actions/workflows --jq '.workflows[] | [.path, .state] | @tsv'`. If the new workflow is `active`, run `gh workflow disable <file name> --repo utkarshq/phoneagent`. If it is not listed yet, check again after you open the sync pull request, and before you merge it.
-5. List the workflow under `## Disabled upstream workflows` in `fork/DELTA.md` on the sync branch.
+Every upstream workflow, that is every file in the second list, must appear in the first list in a `disabled_` state. Disable each one that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then list again. A workflow that GitHub has not listed yet cannot be disabled; that is acceptable only for a new workflow whose triggers step 1 found safe, and step 8 disables it. In any other case, leave Actions off and ask the owner.
 
 ## Refresh the fork patch
 
-`fork/patches/llama.rn+<version>.patch` carries the Loyal runtime patch for the `llama.rn` version in upstream's lockfile. When upstream moves to another `llama.rn` version, `corepack yarn install` fails with a message that names the patch, its version, the installed version, and this section. Port the patch on the sync branch:
+`fork/patches/llama.rn+<version>.patch` carries the Loyal runtime patch for the `llama.rn` version in upstream's lockfile. When upstream moves to another `llama.rn` version, the install fails with a message that names the patch, its version, the installed version, and this section. Port the patch on the sync branch:
 
-1. Move the old patch out of `fork/patches/` and install. Upstream's patches apply; the fork postinstall then fails because the `explicit-post` marker is missing, which is expected here.
+1. Move the old patch out of `fork/patches/`, then install: on Windows, the [Windows install](building.md#install); elsewhere, `corepack yarn install --frozen-lockfile --non-interactive`. Upstream's patches apply; the fork postinstall then fails because the `explicit-post` marker is missing, which is expected here, so on Windows the install ends with `postinstall failed with exit code 1`.
 
    ```powershell
    New-Item -ItemType Directory -Force fork/generated | Out-Null
    Move-Item (Get-ChildItem fork/patches -Filter 'llama.rn+*.patch').FullName fork/generated/old-fork.patch
-   corepack yarn install --frozen-lockfile --non-interactive
    ```
 
 2. Apply the old patch to the new sources from the repository root, then check that no hunk failed:
@@ -4908,22 +5189,24 @@ Workflows on `main` run for pushes to `main`, including the push that `gh repo s
    ```
 
    Port failed hunks by hand from the `.rej` files. The original change is `runtime/llama-cpp-explicit-post.patch` in [LoyalAI/loyal-6gb at commit 5a1e0aad](https://huggingface.co/LoyalAI/loyal-6gb/blob/5a1e0aadca6e25468146e0ef18e1f191102de693/runtime/llama-cpp-explicit-post.patch); keep only its changes to `src/llama-context.cpp`, `src/llama-graph.cpp`, `src/llama-model.cpp`, and `src/llama-model.h`. Delete the `.orig` and `.rej` files and `fork/generated/old-fork.patch` afterwards.
-3. Let patch-package write the new patch. It runs `yarn` to download a clean copy of `llama.rn`, so put Corepack's shims on `PATH` first:
+3. Let patch-package write the new patch, then inspect it before it goes into `fork/patches/`. Patch-package runs `yarn` to download a clean copy of `llama.rn`, so put Corepack's shims on `PATH` first. It matches `--include` against paths with the platform's separator, so the pattern accepts both:
 
    ```powershell
    $shims = Join-Path $env:TEMP 'opencode\corepack-shims'
    New-Item -ItemType Directory -Force $shims | Out-Null
    corepack enable --install-directory $shims
    $env:Path = "$shims;$env:Path"
-   node node_modules/patch-package/index.js llama.rn --patch-dir fork/generated/patch-refresh --include 'vendor/llama\.cpp/src/llama-(context\.cpp|graph\.cpp|model\.cpp|model\.h)$'
-   Move-Item fork/generated/patch-refresh/llama.rn+*.patch fork/patches/
+   node node_modules/patch-package/index.js llama.rn --patch-dir fork/generated/patch-refresh --include 'vendor[\\/]llama\.cpp[\\/]src[\\/]llama-(context\.cpp|graph\.cpp|model\.cpp|model\.h)$'
+   $new = Get-ChildItem fork/generated/patch-refresh -Filter 'llama.rn+*.patch'
+   $new.Name
+   Select-String -Path $new.FullName -Pattern '^diff --git' | ForEach-Object Line
+   (Get-FileHash $new.FullName -Algorithm SHA256).Hash.ToLower()
    ```
 
-4. Prove the new patch from a clean `llama.rn`:
+   Expected: one file named for the installed `llama.rn` version, and exactly four `diff --git` lines, for `llama-context.cpp`, `llama-graph.cpp`, `llama-model.cpp`, and `llama-model.h`. Read the patch and record its hash in the pull request; then `Move-Item $new.FullName fork/patches/`.
+4. Prove the new patch from a clean `llama.rn`: delete `node_modules/llama.rn`, then install with `--check-files` added to the install command (on Windows, to the first line of the [Windows install](building.md#install)), and run:
 
    ```powershell
-   Remove-Item -Recurse -Force node_modules/llama.rn
-   corepack yarn install --frozen-lockfile --non-interactive --check-files
    node fork/scripts/postinstall.mjs
    node fork/scripts/test.mjs
    ```
@@ -4952,23 +5235,36 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
 
 ### Tag
 
+Check first:
+
 ```powershell
 $cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
 node fork/scripts/check-release.mjs --tag v<versionName> --commit origin/app --cert-sha256 $cert --notes-out "$env:TEMP\opencode\release-notes.md"
+"release guard exit code: $LASTEXITCODE"
 Get-Content "$env:TEMP\opencode\release-notes.md"
+```
+
+The pre-tag check applies the rules of the `release-check` job. Continue only if the exit code is `0` and the notes read right: tags matching `v*` can never be moved or deleted. Then tag and push:
+
+```powershell
 git tag -a v<versionName> -m "PhoneAgent <versionName>" origin/app
 git push origin v<versionName>
 ```
 
-The pre-tag check applies the rules of the `release-check` job. Read the notes before you push: tags matching `v*` can never be moved or deleted.
-
 ### Approve and publish
 
-The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release-check` validates the tag, and `release` waits for approval.
+The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release-check` validates the tag, and `release` waits for approval. Tag runs share one concurrency group, so a second tag's run waits until the first finishes.
 
-1. Find the run with `gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 1` and open `https://github.com/utkarshq/phoneagent/actions/runs/<run ID>`.
-2. Once `apk` and `release-check` have succeeded, the owner chooses **Review deployments**, selects `release`, and approves.
-3. `release` checks the unsigned APK, signs it, checks the certificate against `RELEASE_CERT_SHA256`, and publishes a prerelease with `phoneagent-<versionName>-arm64-v8a.apk` and `SHA256SUMS.txt`.
+1. Find the run for this tag and commit, then open it:
+
+   ```powershell
+   $sha = git rev-list -n 1 v<versionName>
+   $run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha | Out-String | ConvertFrom-Json) | Where-Object { $_.headBranch -eq 'v<versionName>' -and $_.headSha -eq $sha } | Select-Object -First 1).databaseId
+   "https://github.com/utkarshq/phoneagent/actions/runs/$run"
+   ```
+
+2. Once `apk` and `release-check` have succeeded, the owner reads the `phoneagent-release-notes` artifact, chooses **Review deployments**, selects `release`, and approves.
+3. `release` runs the release guard again, checks the unsigned APK, signs it, checks the certificate against `RELEASE_CERT_SHA256`, and publishes a prerelease with `phoneagent-<versionName>-arm64-v8a.apk` and `SHA256SUMS.txt`.
 
 ### Check a published release
 
@@ -4987,8 +5283,10 @@ Expected: `OK` and `APK guard passed`. Then run the [emulator smoke test](device
 
 Tags are immutable, so a failed release never reuses its tag.
 
-- `release` failed for a transient reason, such as a network error: choose **Re-run failed jobs** on the run; the owner approves again.
+- `release` failed for a transient reason, such as a network error: choose **Re-run failed jobs** on the run; `release` runs the release guard again, and the owner approves again. If the failed attempt had already created the release, delete it first with `gh release delete v<versionName> --repo utkarshq/phoneagent --yes`, which keeps the tag.
+- A configuration error, such as a wrong secret or `RELEASE_CERT_SHA256`: fix the setting, then re-run as above.
 - Any other failure: fix the cause through a pull request, increment `forkRevision`, add a `fork/CHANGELOG.md` section, and tag the new version. The failed tag stays without a release, and the release guard ignores it.
+- A run canceled because a newer tag's run replaced it in the queue: choose **Re-run all jobs** once the queue is free.
 
 ### Rehearse signing locally
 
@@ -5088,12 +5386,12 @@ New-Item -ItemType Directory -Force $shims | Out-Null
 corepack enable --install-directory $shims
 $env:Path = "$shims;$env:Path"
 yarn --version
-node node_modules/patch-package/index.js llama.rn --patch-dir fork/generated/patch-refresh --include 'vendor/llama\.cpp/src/llama-(context\.cpp|graph\.cpp|model\.cpp|model\.h)$'
+node node_modules/patch-package/index.js llama.rn --patch-dir fork/generated/patch-refresh --include 'vendor[\\/]llama\.cpp[\\/]src[\\/]llama-(context\.cpp|graph\.cpp|model\.cpp|model\.h)$'
+Select-String -Path fork/generated/patch-refresh/llama.rn+0.13.0-rc.11.patch -Pattern '^diff --git' | ForEach-Object Line
 (Get-FileHash fork/generated/patch-refresh/llama.rn+0.13.0-rc.11.patch -Algorithm SHA256).Hash.ToLower()
-Remove-Item -Recurse -Force fork/generated/patch-refresh
 ```
 
-Expected: a Yarn 1 version; patch-package reports that it created `fork/generated/patch-refresh/llama.rn+0.13.0-rc.11.patch`; the hash is `20fae7a78dd1b807aa8fffc5239ee785dd63d7ce54fc85391b10dd79d145eff6`, the committed patch's. If the hash differs, run `git diff --no-index fork/patches/llama.rn+0.13.0-rc.11.patch <regenerated file>` before deleting it. Differences only in `index` lines or hunk context are acceptable; record them in the pull request. Different targets or changed lines mean the procedure is wrong: fix the doc and rerun. If a command in steps 3–4 fails on Windows, fix the doc the same way.
+Expected: a Yarn 1 version; patch-package reports that it created `fork/generated/patch-refresh/llama.rn+0.13.0-rc.11.patch`; exactly four `diff --git` lines, for `llama-context.cpp`, `llama-graph.cpp`, `llama-model.cpp`, and `llama-model.h`; the hash is `20fae7a78dd1b807aa8fffc5239ee785dd63d7ce54fc85391b10dd79d145eff6`, the committed patch's. Patch-package matches `--include` against paths with the platform's separator, which is why the pattern accepts both. If the hash differs, run `git diff --no-index fork/patches/llama.rn+0.13.0-rc.11.patch fork/generated/patch-refresh/llama.rn+0.13.0-rc.11.patch`. Differences only in `index` lines or hunk context are acceptable; record them in the pull request. Different targets or changed lines mean the procedure is wrong: fix the doc and rerun. Delete `fork/generated/patch-refresh` only after the hash matched or the diff is recorded. If a command in steps 3–4 fails on Windows, fix the doc the same way.
 
 - [ ] **Step 6: Write `fork/docs/building.md`**
 
@@ -5111,30 +5409,54 @@ CI builds every release from source (`.github/workflows/fork-apk.yml`). Build lo
 
 ## Windows setup
 
-Upstream's install scripts need a POSIX shell. Run this in each PowerShell session, with your own paths:
+Run this in each PowerShell session, with your own paths:
 
 ```powershell
 $bash = '<Git folder>\bin\bash.exe'
 $env:JAVA_HOME = '<JDK 17 folder>'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
-$env:npm_config_script_shell = $bash
 $env:SHELLOPTS = 'igncr'
 $env:HUSKY = '0'
 $env:RNLLAMA_SKIP_POSTINSTALL = '1'
 ```
 
-- `npm_config_script_shell` makes Yarn run package scripts, including upstream's `scripts/postinstall.sh`, in Git Bash.
-- `SHELLOPTS=igncr` lets Git Bash run that script when Git checked it out with CRLF line endings.
+- `SHELLOPTS=igncr` lets Git Bash run upstream's `scripts/postinstall.sh` when Git checked it out with CRLF line endings.
 - `HUSKY=0` skips upstream's Git hooks.
 - `RNLLAMA_SKIP_POSTINSTALL=1` stops `llama.rn` from downloading prebuilt libraries. Fork builds compile them from source, with the Loyal patch.
+- Never set `npm_config_script_shell` for the whole session. Yarn hands that shell Windows paths for commands such as `corepack yarn prettier`, and Bash cannot run them. The Windows install below sets it for one command.
 
 ## Install
 
-```powershell
+On Linux and macOS:
+
+```bash
 corepack yarn install --frozen-lockfile --non-interactive
 ```
 
-The install applies upstream's patches; then `fork/scripts/postinstall.mjs` applies `fork/patches/` and checks for the Loyal patch's `explicit-post` marker. The last line must be `fork postinstall: 1 fork patch(es) applied; the explicit-post marker is present.` If it fails after an upstream update, [refresh the fork patch](maintaining.md#refresh-the-fork-patch).
+On Windows, Yarn runs the root `postinstall` script through `cmd.exe`, which cannot run upstream's `scripts/postinstall.sh`. Install without scripts, then run the two that matter:
+
+```powershell
+corepack yarn install --frozen-lockfile --non-interactive --ignore-scripts
+if ($LASTEXITCODE -ne 0) { throw 'yarn install failed' }
+$savedPath = $env:Path
+$env:Path = "$env:SystemRoot\System32;$savedPath"
+$env:INIT_CWD = (Get-Location).Path
+node node_modules/react-native-enriched-markdown/postinstall.mjs
+$env:Path = $savedPath
+Remove-Item Env:\INIT_CWD
+if (-not (Test-Path node_modules/react-native-enriched-markdown/cpp/highlight/vendor/tree-sitter/src)) { throw 'enriched-markdown assets are missing; run the install again' }
+$env:npm_config_script_shell = $bash
+corepack yarn run postinstall
+$code = $LASTEXITCODE
+Remove-Item Env:\npm_config_script_shell
+if ($code -ne 0) { throw "postinstall failed with exit code $code" }
+```
+
+- `react-native-enriched-markdown` downloads its native assets with `tar`. Windows' own `tar` goes first on `PATH` for that step, because Git's `tar` reads `C:` as a host name. The script exits 0 even when a download fails, hence the `Test-Path` check.
+- The other dependency install scripts stay skipped: `llama.rn`'s would download prebuilt libraries, and the rest do nothing a build needs.
+- After you delete a folder in `node_modules`, add `--check-files` to the first line so that Yarn restores it.
+
+Either way, the install applies upstream's patches; then `fork/scripts/postinstall.mjs` applies `fork/patches/` and checks for the Loyal patch's `explicit-post` marker. The last line must be `fork postinstall: 1 fork patch(es) applied; the explicit-post marker is present.` If it fails after an upstream update, [refresh the fork patch](maintaining.md#refresh-the-fork-patch).
 
 ## Release APK
 
@@ -5169,7 +5491,7 @@ The React Native CLI reads the application ID from upstream's Gradle file, so fo
 ```powershell
 $out = Join-Path $env:TEMP 'phoneagent-bundle'
 New-Item -ItemType Directory -Force "$out\assets" | Out-Null
-corepack yarn react-native bundle --platform android --dev false --minify false --entry-file index.js --bundle-output "$out\index.android.bundle" --assets-dest "$out\assets" --reset-cache
+node node_modules/react-native/cli.js bundle --platform android --dev false --minify false --entry-file index.js --bundle-output "$out\index.android.bundle" --assets-dest "$out\assets" --reset-cache
 node fork/scripts/check-bundle.mjs "$out\index.android.bundle"
 ```
 
@@ -5184,16 +5506,18 @@ Run what CI's `checks` job runs: `corepack yarn lint`, `corepack yarn typecheck`
 (Get-Content -Raw package.json | ConvertFrom-Json).dependencies.PSObject.Properties.Name | Where-Object { $_ -match 'analytic|crash|sentry|bugsnag|amplitude|mixpanel|segment|posthog|appsflyer|admob|mobile-ads' }
 git grep -h -o -E "https://[a-zA-Z0-9.-]+" -- src ':!**/__tests__/**' ':!**/__mocks__/**' ':!src/locales/**' ':!src/assets/**' | Sort-Object -Unique
 Select-String -Path android/app/src/main/AndroidManifest.xml -Pattern 'android.permission.(CAMERA|RECORD_AUDIO|POST_NOTIFICATIONS)' | ForEach-Object { $_.Line.Trim() }
+Select-String -Path android/app/src/main/AndroidManifest.xml -Pattern 'allowBackup|dataExtractionRules|fullBackupContent' | ForEach-Object { $_.Line.Trim() }
+Select-String -Path android/app/src/main/res/xml/backup_rules_12_plus.xml, android/app/src/main/res/xml/backup_rules_legacy.xml -Pattern 'cloud-backup|device-transfer|include|exclude' | ForEach-Object { '{0}: {1}' -f $_.Filename, $_.Line.Trim() }
 ```
 
-Expected on 2026-12-27: no dependency matches. The hosts are the search providers (`api.exa.ai`, `api.firecrawl.dev`, `api.parallel.ai`, `api.search.brave.com`, `api.tavily.com`, `api.you.com`, `ydc-index.io`), `cdn.jsdelivr.net`, `huggingface.co`, `r.jina.ai`, and `www.google.com`, which the table below covers; `github.com`, `palshub.ai`, and `pocketpal.dev` (links the user opens; the code overlay replaces the `pocketpal.dev` ones); `placeholder-firebase-functions.com` (the reporting API's default, never reached without App Check); `raw.githubusercontent.com` (a `$schema` reference in bundled JSON); and `reportaproblem.apple.com` and `www.apple.com` (iOS only). The three permissions are declared. If anything else appears, find what contacts it and add a row or a sentence before writing the file.
+Expected on 2026-12-27: no dependency matches. The hosts are the search providers (`api.exa.ai`, `api.firecrawl.dev`, `api.parallel.ai`, `api.search.brave.com`, `api.tavily.com`, `api.you.com`, `ydc-index.io`), `cdn.jsdelivr.net`, `huggingface.co`, `r.jina.ai`, and `www.google.com`, which the table below covers; `github.com`, `palshub.ai`, and `pocketpal.dev` (links the user opens; the code overlay replaces the `pocketpal.dev` ones); `placeholder-firebase-functions.com` (the reporting API's default, never reached without App Check); `raw.githubusercontent.com` (a `$schema` reference in bundled JSON); and `reportaproblem.apple.com` and `www.apple.com` (iOS only). The three permissions are declared. Backup: `android:allowBackup="true"`; on Android 12 and later, cloud backup (`disableIfNoEncryptionCapabilities="true"`) and device transfer take all app data except `models/`, `tts/`, `asr/`, the dev bundles, and `code_cache/`; on older versions the backup includes shared preferences, the databases, and `pocketpalai.db`, each with `requireFlags="clientSideEncryption"`. If anything else appears, find what contacts it and add a row or a sentence before writing the file.
 
 ````markdown
 # Privacy
 
 This notice covers PhoneAgent, an unofficial fork of PocketPal AI, as built from https://github.com/utkarshq/phoneagent. The App Info screen links here.
 
-PhoneAgent runs language models on your device. Your chats, models, and settings stay on the device, except when you use a feature below that connects to a service you choose. PhoneAgent contains no analytics, advertising, or crash-reporting service, and its maintainer receives no data from the app.
+PhoneAgent runs language models on your device. Your chats, models, and settings stay on the device, except when you use a feature below that connects to a service you choose, and except for the Android backup described below. PhoneAgent contains no analytics, advertising, or crash-reporting service, and its maintainer receives no data from the app.
 
 ## Network connections
 
@@ -5217,9 +5541,15 @@ PalsHub is not configured in PhoneAgent, so the app sends nothing to it.
 
 Android asks before the app first uses each permission.
 
+## Android backup
+
+PhoneAgent keeps PocketPal AI's backup settings. When backup is on for your device, Android includes PhoneAgent's chats and settings in your Google account backup, and copies them to a new phone during a device transfer. Downloaded models and speech models are never included. Android backs the app up to the cloud only when it can encrypt the backup with your screen lock. The backup is stored in your Google account under Google's terms; PhoneAgent's maintainer cannot read it.
+
+To keep PhoneAgent out of backups, turn off backup for the device in Android's settings.
+
 ## Your data
 
-Chats, models, and settings stay in the app's private storage. Deleting a chat or a model in the app removes it, and uninstalling PhoneAgent deletes all of its data.
+Chats, models, and settings stay in the app's private storage. Deleting a chat or a model in the app removes it from the device, and uninstalling PhoneAgent deletes all of its data on the device. Neither deletes copies in an existing Google backup; delete those in your Google account's backup settings.
 
 ## Contact
 
@@ -5722,7 +6052,7 @@ try {
 
 `jarsigner -verify` stays without `-strict`: the self-signed certificate and the missing timestamp are warnings that `-strict` would turn into failures.
 
-- [ ] **Step 3: Static checks**
+- [ ] **Step 3: Static checks, a throwaway-key rehearsal, and review (before the real key exists)**
 
 ```powershell
 $path = (Resolve-Path fork/scripts/key-restore-check.ps1).Path
@@ -5735,6 +6065,27 @@ powershell -NoProfile -File fork/scripts/key-restore-check.ps1 -Keystore missing
 ```
 
 Expected: `0`; `False`; `Keystore not found: missing.p12` and exit code 1.
+
+Then rehearse the drill with a throwaway key that uses the release alias:
+
+```powershell
+$env:JAVA_HOME = "$env:LOCALAPPDATA\Programs\PocketPalToolchain\jdk-17.0.21.1+2"
+$work = Join-Path $env:TEMP 'opencode\key-drill-rehearsal'
+Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $work | Out-Null
+$env:PHONEAGENT_REHEARSAL_PASSWORD = 'throwaway-drill-key'
+& "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$work\throwaway.p12" -storetype PKCS12 -alias phoneagent -keyalg RSA -keysize 2048 -validity 2 -dname CN=phoneagent-rehearsal -storepass:env PHONEAGENT_REHEARSAL_PASSWORD -keypass:env PHONEAGENT_REHEARSAL_PASSWORD
+& "$env:JAVA_HOME\bin\keytool.exe" -exportcert -keystore "$work\throwaway.p12" -storetype PKCS12 -alias phoneagent -storepass:env PHONEAGENT_REHEARSAL_PASSWORD -file "$work\throwaway.der"
+$secure = ConvertTo-SecureString $env:PHONEAGENT_REHEARSAL_PASSWORD -AsPlainText -Force
+Remove-Item Env:\PHONEAGENT_REHEARSAL_PASSWORD
+$cert = (Get-FileHash "$work\throwaway.der" -Algorithm SHA256).Hash.ToLowerInvariant()
+& .\fork\scripts\key-restore-check.ps1 -Keystore "$work\throwaway.p12" -ExpectedSha256 $cert -Password $secure
+try { & .\fork\scripts\key-restore-check.ps1 -Keystore "$work\throwaway.p12" -ExpectedSha256 ('0' * 64) -Password $secure; 'UNEXPECTED PASS' } catch { "Expected failure: $_" }
+try { & .\fork\scripts\key-restore-check.ps1 -Keystore "$work\throwaway.p12" -ExpectedSha256 $cert -Password (ConvertTo-SecureString 'wrong-password' -AsPlainText -Force); 'UNEXPECTED PASS' } catch { "Expected failure: $_" }
+Remove-Item -Recurse -Force $work
+```
+
+Expected: the same three results that Step 5 expects, for the throwaway fingerprint. Then the Anthropic reviewer (a different model from the builder's) reviews the script and this output. Fix CRITICAL and HIGH findings, get them re-reviewed, and rerun this step. Step 4 starts only after the review approves: nothing reads the real key before then.
 
 - [ ] **Step 4: Generate the release key (orchestrator)**
 
@@ -5808,19 +6159,21 @@ $ownerId = gh api users/utkarshq --jq .id
 {
   "wait_timer": 0,
   "prevent_self_review": false,
+  "can_admins_bypass": false,
   "reviewers": [{"type": "User", "id": $ownerId}],
   "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}
 }
 "@)
-gh api -X PUT repos/utkarshq/phoneagent/environments/release --input "$dir\environment-release.json" --jq '{name, rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], deployment_branch_policy}'
+gh api -X PUT repos/utkarshq/phoneagent/environments/release --input "$dir\environment-release.json" --jq '{name, can_admins_bypass, rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], deployment_branch_policy}'
 $names = @((gh api repos/utkarshq/phoneagent/environments/release/deployment-branch-policies | Out-String | ConvertFrom-Json).branch_policies.name)
 if ($names -notcontains 'v*') {
   gh api -X POST repos/utkarshq/phoneagent/environments/release/deployment-branch-policies -f name='v*' -f type=tag --jq '{name, type}'
 }
 gh api repos/utkarshq/phoneagent/environments/release/deployment-branch-policies --jq '.branch_policies[] | {name, type}'
+gh api repos/utkarshq/phoneagent/environments/release --jq .can_admins_bypass
 ```
 
-Expected: `$ownerId` is `110019065`; the rules include `required_reviewers` with reviewer `utkarshq` and `prevent_self_review` false (the owner approves runs that the owner's own token started), and `branch_policy`; `deployment_branch_policy` is `{"protected_branches":false,"custom_branch_policies":true}`; exactly one policy, `{"name":"v*","type":"tag"}`.
+Expected: `$ownerId` is `110019065`; the rules include `required_reviewers` with reviewer `utkarshq` and `prevent_self_review` false (the owner approves runs that the owner's own token started), and `branch_policy`; `deployment_branch_policy` is `{"protected_branches":false,"custom_branch_policies":true}`; exactly one policy, `{"name":"v*","type":"tag"}`; the last command prints `false`, so administrators cannot skip the approval. `can_admins_bypass` is missing from GitHub's REST reference, though the API accepts it. If the last command prints anything but `false`, stop before Step 7 and ask the owner to clear **Allow administrators to bypass configured protection rules** under Settings, Environments, `release`; then rerun the last command.
 
 - [ ] **Step 7: Store the secrets and the fingerprint (orchestrator)**
 
@@ -5880,7 +6233,7 @@ node fork/scripts/check-delta.mjs
 git push -u origin HEAD
 ```
 
-Open the pull request. Its body lists the outputs of Steps 3–7: the fingerprint, the environment rules, the secret names, and the three drill results, and never the password. `apk` builds, because `.ps1` files are not on the skip list. The Anthropic reviewer reviews the script; the GPT reviewer reviews the credential steps' evidence and the README change against spec §4 "Signing". Fix CRITICAL and HIGH findings, then merge with `gh pr merge <number> --merge --delete-branch`.
+Open the pull request. Its body lists the outputs of Steps 3–7: the rehearsal results, the fingerprint, the environment rules, the secret names, and the three drill results, and never the password; its review record carries Step 3's script review. `apk` builds, because `.ps1` files are not on the skip list. The GPT reviewer reviews the credential steps' evidence and the README change against spec §4 "Signing"; a change to the script after Step 3 goes back to the Anthropic reviewer. Fix CRITICAL and HIGH findings, then merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 - [ ] **Step 9: Pre-tag check and tag (orchestrator)**
 
@@ -5889,14 +6242,15 @@ git fetch origin --tags
 git switch --detach origin/app
 git rev-parse origin/app
 gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --event push --limit 1 --json headSha,conclusion
-gh api repos/utkarshq/phoneagent/environments/release --jq '[.protection_rules[].type]'
+gh api repos/utkarshq/phoneagent/environments/release --jq '{can_admins_bypass, rules: [.protection_rules[].type]}'
 $cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
 $notes = Join-Path $env:TEMP 'opencode\release-notes-v1.25.1-fork.1.md'
 node fork/scripts/check-release.mjs --tag v1.25.1-fork.1 --commit origin/app --cert-sha256 $cert --notes-out $notes
+"release guard exit code: $LASTEXITCODE"
 Get-Content $notes
 ```
 
-Expected: the latest `checks` run on `app` has `headSha` equal to `origin/app` and `conclusion` `success` (wait for it if it is still running); the environment has `required_reviewers` and `branch_policy`; `Release guard passed.`; the notes hold the `1.25.1-fork.1` changelog section and the footer with the fingerprint. Only then, because the tag can never move:
+Expected: the latest `checks` run on `app` has `headSha` equal to `origin/app` and `conclusion` `success` (wait for it if it is still running); the environment has `can_admins_bypass` false, `required_reviewers`, and `branch_policy`; `Release guard passed.` and exit code `0`; the notes hold the `1.25.1-fork.1` changelog section and the footer with the fingerprint. Only then, because the tag can never move:
 
 ```powershell
 git tag -a v1.25.1-fork.1 -m "PhoneAgent 1.25.1-fork.1" origin/app
@@ -5906,20 +6260,25 @@ git push origin v1.25.1-fork.1
 - [ ] **Step 10: Hand the approval to the owner**
 
 ```powershell
-$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 5 --json databaseId,headBranch | Out-String | ConvertFrom-Json) | Where-Object headBranch -eq 'v1.25.1-fork.1' | Select-Object -First 1).databaseId
+$sha = git rev-list -n 1 v1.25.1-fork.1
+$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha | Out-String | ConvertFrom-Json) | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha } | Select-Object -First 1).databaseId
 gh run view $run --repo utkarshq/phoneagent --json status,jobs --jq '{status, jobs: [.jobs[] | {name, status, conclusion}]}'
 ```
 
-Repeat the second command about every ten minutes until `apk` and `release-check` have `conclusion` `success` and the run's `status` is `waiting`. If either fails, the tag stays: follow "When a release fails" in `fork/docs/maintaining.md` with `1.25.1-fork.2`, and report it.
+Repeat the last command about every ten minutes until `apk` and `release-check` have `conclusion` `success` and the run's `status` is `waiting`. If either fails, the tag stays, and "When a release fails" in `fork/docs/maintaining.md` decides the path:
 
-Then stop and ask the owner to approve: open `https://github.com/utkarshq/phoneagent/actions/runs/<run>`, choose **Review deployments**, select `release`, and choose **Approve and deploy**. Never approve it yourself.
+- A transient or configuration cause: fix it and re-run on the same tag.
+- A defect that needs a code change: `v1.25.1-fork.1` can never get a release, and spec §7 exit criterion 4 names it. Stop and ask the owner whether `v1.25.1-fork.2` may satisfy criterion 4. Only with that approval, land the fix with `forkRevision=2` and a `## 1.25.1-fork.2` changelog section, and repeat Steps 9–11 for `v1.25.1-fork.2`.
+
+Then stop and ask the owner to approve: open `https://github.com/utkarshq/phoneagent/actions/runs/<run>`, read the `phoneagent-release-notes` artifact, choose **Review deployments**, select `release`, and choose **Approve and deploy**. Never approve it yourself.
 
 - [ ] **Step 11: Check the published prerelease (after the owner approves)**
 
 In the local environment:
 
 ```powershell
-$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 5 --json databaseId,headBranch | Out-String | ConvertFrom-Json) | Where-Object headBranch -eq 'v1.25.1-fork.1' | Select-Object -First 1).databaseId
+$sha = git rev-list -n 1 v1.25.1-fork.1
+$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha | Out-String | ConvertFrom-Json) | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha } | Select-Object -First 1).databaseId
 gh run watch $run --repo utkarshq/phoneagent --exit-status
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json name,isPrerelease,isDraft,assets --jq '{name, isPrerelease, isDraft, assets: [.assets[].name]}'
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json body --jq .body
@@ -5960,7 +6319,7 @@ $out = Join-Path $env:TEMP 'opencode\phoneagent-smoke-v1.25.1-fork.1'
 powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk $apk -Avd PocketPalLoyalApi36 -CheckServices -Screenshots -OutDir $out
 ```
 
-Expected: `Passed: cold start 1 in airplane mode`, `Passed: cold start 2 in airplane mode`, four `Saved ... .png` lines, the two service checks from Task 9 Step 10, and `Smoke test passed.` If the kit is gone, use `PhoneAgentApi36` as in Task 9. If the service checks stop with "Inconclusive", rerun with `-Screenshots` only and record the inconclusive result; Task 9's run and the services audit cover that row. A failure in the cold starts blocks the archive in Step 3 and follows the escalation rules.
+Expected: `Device: emulator-5554, AVD PocketPalLoyalApi36, API level 36`, `Passed: cold start 1 with no network`, `Passed: cold start 2 with no network`, four `Saved ... .png` lines, the two service checks from Task 9 Step 10, and `Smoke test passed.` Keep the full output and `$out\device.txt` for Step 7. If the kit is gone, use `PhoneAgentApi36` as in Task 9; the `Device:` line then names that AVD. If the service checks stop with "Inconclusive", rerun with `-Screenshots` only and record the inconclusive result; Task 9's run and the services audit cover that row. A failure in the cold starts blocks the archive in Step 3 and follows the escalation rules.
 
 - [ ] **Step 2: Visual verification (Google model)**
 
@@ -6037,7 +6396,7 @@ Append to `fork/docs/device-testing.md`:
 | PocketPal AI license | [notices-2.png](screenshots/v1.25.1-fork.1/notices-2.png) |
 ```
 
-Write `fork/handoffs/active/PA-UP-001-app-check.md`, filling in the two hashes and the date from Step 4:
+Write `fork/handoffs/active/PA-UP-001-app-check.md`, filling in the two hashes and the date from Step 4. Fill the two verification placeholders only from recorded results, quoting them: the control's crash line from the PA-FND-009 pull request body, and the cold starts and feedback result from Step 1's output. Where a result was inconclusive, say so; where none was recorded, delete the line instead of describing a check that did not run.
 
 ````markdown
 # PA-UP-001: Offer the App Check hook to PocketPal AI
@@ -6046,8 +6405,8 @@ Write `fork/handoffs/active/PA-UP-001-app-check.md`, filling in the two hashes a
 - **State:** branch `upstream/app-check-without-firebase` holds commit `<commit>` on top of upstream `main` at `<main commit>`: the `MainApplication.kt` hook from `fork/DELTA.md`, 7 added lines. `corepack yarn lint`, `corepack yarn typecheck`, and `corepack yarn test` passed on it on `<date>`.
 - **Next:**
   1. The owner reads the draft below and approves, edits, or declines it.
-  2. If upstream `main` has moved, sync the fork's `main` ([steps 1–3](../../docs/maintaining.md#sync-with-upstream)), create a new branch from `origin/main`, and cherry-pick the commit.
-  3. Run the three checks again, push, and open the pull request: `gh pr create --repo a-ghorbani/pocketpal-ai --base main --head utkarshq:upstream/app-check-without-firebase --title "<title>" --body-file <file with the draft body>`.
+  2. Run `git fetch upstream` and compare `git rev-parse upstream/main` with `<main commit>`. If upstream `main` has moved, sync the fork's `main` ([steps 1–4](../../docs/maintaining.md#sync-with-upstream)), then run `git switch -c upstream/app-check-without-firebase-<yyyymmdd> origin/main` and `git cherry-pick <commit>`. Never force-push the existing branch.
+  3. On the branch you will propose, the original or the new one, install again if `package.json` or `yarn.lock` changed, run the three checks again, and push. Then open the pull request with that branch's name: `gh pr create --repo a-ghorbani/pocketpal-ai --base main --head utkarshq:<branch> --title "<title>" --body-file <file with the draft body>`.
   4. After upstream merges it and the fork syncs, delete the `MainApplication.kt` row from `fork/DELTA.md` in the sync pull request, and delete this file.
 - **Pass/fail contract:** the pull request is open in `a-ghorbani/pocketpal-ai` with the owner's approval. After the merge and the sync, `node fork/scripts/check-delta.mjs` passes with five hooks.
 - **Blockers:** the owner's approval.
@@ -6059,16 +6418,19 @@ Title: `fix(android): skip App Check when the default Firebase app is missing`
 ```markdown
 ## Problem
 
-`@react-native-firebase/app-check` asks for the default Firebase app when React Native creates its native module, before any JavaScript runs. A build without `google-services.json` has no default app; one example is a fork that sets the Google Services plugin's `missingGoogleServicesStrategy` to `IGNORE`. Such a build crashes at startup with `Default FirebaseApp is not initialized in this process`.
+`@react-native-firebase/app-check` needs the default Firebase app: the constructor of `ReactNativeFirebaseAppCheckModule` calls `FirebaseAppCheck.getInstance()`, and React Native creates the module at startup. A build without `google-services.json` has no default app; one example is a fork that sets the Google Services plugin's `missingGoogleServicesStrategy` to `IGNORE`. Such a build crashes at startup with `java.lang.IllegalStateException: Default FirebaseApp is not initialized in this process`.
 
 ## Change
 
-`MainApplication.getPackages()` leaves out `ReactNativeFirebaseAppCheckPackage` when `FirebaseApp.getApps()` has no default app. Builds with `google-services.json` keep the package, because `FirebaseInitProvider` creates the default app before `Application.onCreate`. Without the package, the existing JS error handling applies: benchmark sharing, feedback, and reports show "App verification failed" instead of the app crashing.
+`MainApplication.getPackages()` leaves out `ReactNativeFirebaseAppCheckPackage` when `FirebaseApp.getApps()` has no default app. Builds with `google-services.json` keep the package, because `FirebaseInitProvider` creates the default app before `Application.onCreate`. Without the package, the existing JS error handling applies instead of a crash: `initializeAppCheck()` throws because there is no default app, benchmark sharing and feedback show "App verification failed", and the model error and content report sheets show their error alerts.
 
 ## Verification
 
 - `yarn lint`, `yarn typecheck`, and `yarn test` pass on this branch.
-- The same lines ship in the PhoneAgent fork (https://github.com/utkarshq/phoneagent), which builds without `google-services.json`. On an Android 16 (API 36) emulator, its release APK cold-starts twice offline without a fatal log entry, and the feedback form shows the App Check error. The fork's build without this change crashed at startup with the error above.
+- The same lines ship in the PhoneAgent fork (https://github.com/utkarshq/phoneagent), which builds without `google-services.json`. On an Android 16 (API 36) emulator:
+  - The fork's release build from before this change crashed at startup: `<crash line from the PA-FND-009 pull request>`.
+  - With this change: <cold starts and feedback result from the release smoke test>.
+- The benchmark and report paths were checked by reading the code, not on a device.
 - Not tested: a build of this branch with a real `google-services.json`.
 ```
 ````
@@ -6110,21 +6472,52 @@ Run these and keep the output for the pull request body, one section per criteri
 gh api repos/utkarshq/phoneagent --jq '{default_branch, has_issues, has_wiki, has_projects, allow_merge_commit, allow_squash_merge, allow_rebase_merge}'
 gh api repos/utkarshq/phoneagent/actions/permissions --jq '{enabled, allowed_actions}'
 gh api repos/utkarshq/phoneagent/actions/permissions/workflow
-gh api repos/utkarshq/phoneagent/rulesets --jq '.[] | {name, target, enforcement}'
+foreach ($id in (gh api repos/utkarshq/phoneagent/rulesets --jq '.[].id')) {
+  gh api repos/utkarshq/phoneagent/rulesets/$id --jq '{name, target, enforcement, include: .conditions.ref_name.include, bypass: [.bypass_actors[]?.actor_type], rules: [.rules[] | {type, merge: .parameters.allowed_merge_methods, checks: [.parameters.required_status_checks[]? | {context, integration_id}]}]}'
+}
 gh api repos/utkarshq/phoneagent/rules/branches/app --jq '[.[].type] | sort'
-((gh api repos/utkarshq/phoneagent/rules/branches/app | Out-String | ConvertFrom-Json) | Where-Object type -eq 'required_status_checks').parameters.required_status_checks.context -join ','
 gh api repos/utkarshq/phoneagent/actions/workflows --jq '.workflows[] | [.path, .state] | @tsv'
 gh label list --repo utkarshq/phoneagent --search upstream-sync
-gh api repos/utkarshq/phoneagent/environments/release --jq '{rules: [.protection_rules[].type], deployment_branch_policy}'
+gh api repos/utkarshq/phoneagent/environments/release --jq '{can_admins_bypass, rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]? | {type, login: .reviewer.login}]}], deployment_branch_policy}'
 gh api repos/utkarshq/phoneagent/environments/release/deployment-branch-policies --jq '.branch_policies[] | {name, type}'
 gh secret list --env release --repo utkarshq/phoneagent
 gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
 # 3. CI on app
-gh pr list --repo utkarshq/phoneagent --state merged --base app --limit 20
+git fetch origin
+git rev-parse origin/app
 gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --limit 1 --json conclusion,headSha
-gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --status success --limit 3 --json event,headBranch,databaseId
+$runs = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --status success --limit 100 --json databaseId,event,headBranch | Out-String | ConvertFrom-Json
+foreach ($run in $runs) {
+  $jobs = (gh run view $run.databaseId --repo utkarshq/phoneagent --json jobs | Out-String | ConvertFrom-Json).jobs
+  $steps = @($jobs | Where-Object name -eq 'apk' | ForEach-Object { $_.steps } | Where-Object { $_.name -in 'Assemble the unsigned prodRelease APK', 'APK guard' } | ForEach-Object { '{0}={1}' -f $_.name, $_.conclusion })
+  '{0} {1} {2}: {3}' -f $run.databaseId, $run.event, $run.headBranch, ($steps -join ', ')
+}
 # 4. Prerelease
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json isPrerelease,assets --jq '{isPrerelease, assets: [.assets[].name]}'
+# 6. Review records
+$prs = @((gh pr list --repo utkarshq/phoneagent --state merged --base app --limit 100 --json number,title,body | Out-String | ConvertFrom-Json) | Where-Object { $_.title -match '^PA-FND-\d{3}:' } | Sort-Object number)
+$missing = @(2..12 | ForEach-Object { 'PA-FND-{0:D3}' -f $_ } | Where-Object { $id = $_; -not ($prs | Where-Object { $_.title.StartsWith("${id}:") }) })
+"missing: $($missing -join ', ')"
+foreach ($pr in $prs) {
+  $parts = [regex]::Split("$($pr.body)", '(?m)^## Review[ \t]*\r?$')
+  $section = if ($parts.Count -gt 1) { $parts[$parts.Count - 1] } else { '' }
+  $blocks = @([regex]::Split($section, '(?m)^### ') | Where-Object { $_ -match '(?m)^- Verdict:' })
+  $problems = @()
+  if ($blocks.Count -eq 0) { $problems += 'no review record' }
+  foreach ($block in $blocks) {
+    $field = @{}
+    foreach ($m in [regex]::Matches($block, '(?m)^- (Reviewed commit|Author|Reviewer|Verdict|Blocking findings): (.+?)\s*$')) { $field[$m.Groups[1].Value] = $m.Groups[2].Value }
+    $authorFamily = if ("$($field['Author'])" -match '\(([^)]+)\)$') { $Matches[1] } else { '' }
+    $reviewerFamily = if ("$($field['Reviewer'])" -match '\(([^)]+)\)$') { $Matches[1] } else { '' }
+    if (-not $field['Reviewed commit']) { $problems += 'no reviewed commit' }
+    if ("$($field['Verdict'])" -ne 'Approved, no open CRITICAL or HIGH finding') { $problems += "verdict: $($field['Verdict'])" }
+    if (-not $authorFamily -or $authorFamily -eq $reviewerFamily) { $problems += "author and reviewer families: $authorFamily, $reviewerFamily" }
+    $open = @("$($field['Blocking findings'])" -split ';\s*' | Where-Object { $_ -ne 'none' -and $_ -notmatch ' -> \S' })
+    if ($open.Count -gt 0) { $problems += "findings without a fix: $($open -join '; ')" }
+  }
+  $state = if ($problems.Count -gt 0) { $problems -join '; ' } else { 'ok' }
+  '#{0} {1}: {2} review block(s), {3}' -f $pr.number, $pr.title, $blocks.Count, $state
+}
 # 7. Docs
 '.github/README.md', 'fork/AGENTS.md', 'fork/STATUS.md', 'fork/CHANGELOG.md', 'fork/DELTA.md', 'fork/NOTICE.md', 'fork/docs/maintaining.md', 'fork/docs/building.md', 'fork/docs/device-testing.md', 'fork/docs/privacy.md' | ForEach-Object { '{0} {1}' -f (Test-Path $_), $_ }
 (Get-ChildItem fork/docs/decisions -Filter '000*.md').Count
@@ -6135,12 +6528,12 @@ gh repo view utkarshq/pocketpal-loyal --json isArchived --jq .isArchived
 
 Expected:
 
-1. Default branch `app`, issues on, wiki and projects off, merge commits only; Actions enabled; `default_workflow_permissions` `read`; rulesets `app`, `main`, `release-tags` active; `app` has `deletion`, `non_fast_forward`, `pull_request`, `required_status_checks` with `checks` and `apk`; the four upstream workflows are not `active` and the three fork workflows are; the label exists; the environment has `required_reviewers` and `branch_policy` with the tag policy `v*`; both secrets are listed; the variable is the fingerprint.
+1. Default branch `app`, issues on, wiki and projects off, merge commits only; Actions enabled; `default_workflow_permissions` `read`. Three active rulesets, none with bypass actors: `app` on `refs/heads/app` with `deletion`, `non_fast_forward`, `pull_request` (merge `["merge"]`), and `required_status_checks` with `checks` and `apk`, both integration ID 15368; `main` on `refs/heads/main` with `deletion` and `non_fast_forward`; `release-tags`, target `tag`, on `refs/tags/v*` with `update`, `deletion`, and `non_fast_forward`. The effective rules on `app` are those four types. The four upstream workflows are not `active` and the three fork workflows are; the label exists. The environment has `can_admins_bypass` false, `required_reviewers` with `{"type":"User","login":"utkarshq"}` and `prevent_self_review` false, and `branch_policy`, with the tag policy `v*` alone; both secrets are listed; the variable is the fingerprint.
 2. The spec §2 layout is in place, and the delta guard passes with six hooks; Step 7 runs the guard after the commit.
-3. The pull requests of PA-FND-002 to PA-FND-012 are merged; the last `checks` on `app` succeeded; `apk` succeeded for pull requests and for the tag push.
+3. The last `checks` run on `app` succeeded with `headSha` equal to `origin/app`. At least one `pull_request` run, and the `push` run for `v1.25.1-fork.1`, show `Assemble the unsigned prodRelease APK=success, APK guard=success`: the APK was built from source and guarded, not skipped.
 4. `isPrerelease` true, with the APK and `SHA256SUMS.txt`; Task 12 Step 11 checked the certificate.
-5. Step 1's output, Step 2's verdicts, and the screenshots.
-6. For each merged pull request, the review verdict that its body records: no open CRITICAL or HIGH finding. Also Task 1's review, which the PA-FND-002 pull request body records.
+5. Step 1's output, `device.txt`, Step 2's verdicts, and the screenshots.
+6. `missing:` names nothing, and every pull request line ends with `ok`. PA-FND-002 (with Task 1's block), PA-FND-009, and PA-FND-012 have at least two review blocks each.
 7. Every file `True`; `7` ADRs; the fork tests pass, including the links test.
 8. `true`.
 
@@ -6156,7 +6549,7 @@ node fork/scripts/check-delta.mjs
 git push -u origin HEAD
 ```
 
-Open the pull request with the Step 6 evidence, the Step 1 output, the visual verdict table, and the screenshots embedded from `https://github.com/utkarshq/phoneagent/blob/<commit>/fork/docs/screenshots/v1.25.1-fork.1/<file>.png?raw=true`. `apk` skips its build, because every changed file is on the skip list. The GPT reviewer checks the evidence against spec §7. Fix CRITICAL and HIGH findings, then merge with `gh pr merge <number> --merge --delete-branch`.
+Open the pull request with the Step 6 evidence, the Step 1 output and `device.txt`, the visual verdict table, and the screenshots embedded from `https://github.com/utkarshq/phoneagent/blob/<commit>/fork/docs/screenshots/v1.25.1-fork.1/<file>.png?raw=true`. `apk` skips its build, because every changed file is on the skip list. The GPT reviewer checks the evidence against spec §7. Fix CRITICAL and HIGH findings, then merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 - [ ] **Step 8: Report to the owner**
 
