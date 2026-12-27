@@ -1,7 +1,7 @@
 # PhoneAgent fork foundation and identity: design
 
 - **Sub-project:** A (fork foundation and identity)
-- **Status:** Approved 2026-12-27. The owner approved §1 and §2 and delegated the remaining decisions. Revised after cross-family review round 1 (see [Review log](#review-log)).
+- **Status:** Approved 2026-12-27. The owner approved §1 and §2 and delegated the remaining decisions. Revised after cross-family review rounds 1 and 2 (see [Review log](#review-log)).
 - **Work ID prefix:** `PA-FND`
 - **Repository:** https://github.com/utkarshq/phoneagent, a GitHub fork of `a-ghorbani/pocketpal-ai`
 - **Upstream base:** `ae0e9438` (v1.25.1, versionCode 163)
@@ -59,7 +59,7 @@ Each decision gets an ADR in `fork/docs/decisions/` during implementation.
 
 - Default branch `app`. Issues on, so fork users report bugs here rather than upstream. Wiki and Projects off.
 - Description: "Unofficial fork of PocketPal AI: private on-device AI for Android. Not affiliated with PocketPal AI."
-- Actions enabled through the API (forks start with Actions off). Disable upstream's workflows with `gh workflow disable`: `CI Pipeline` (`ci.yml`), `E2E Android Build (manual)` (`e2e-tests.yml`), `Upload translations to Weblate` (`l10n-upload.yml`), and `Release Workflow` (`release.yml`). Their files stay in the tree, so syncs never conflict on them. `fork/DELTA.md` lists them, and the delta guard fails when a sync brings a workflow file that is neither fork-owned nor listed, so new upstream workflows get disabled before they run.
+- Actions enabled through the API (forks start with Actions off), with read-only default `GITHUB_TOKEN` permissions. Disable upstream's workflows with `gh workflow disable`: `CI Pipeline` (`ci.yml`), `E2E Android Build (manual)` (`e2e-tests.yml`), `Upload translations to Weblate` (`l10n-upload.yml`), and `Release Workflow` (`release.yml`). Their files stay in the tree, so syncs never conflict on them. `fork/DELTA.md` lists them, and the delta guard fails when a sync brings a workflow file that is neither fork-owned nor listed, so new upstream workflows get disabled before they run.
 - Upstream's `.gitignore` ignores `workflows/`, which also matches `.github/workflows/`. Add each new fork workflow with `git add -f` once; Git tracks later edits normally.
 - Label `upstream-sync`, used by the watch workflow.
 - Rulesets:
@@ -73,11 +73,13 @@ Merge commits matter: a squash-merged sync drops upstream's ancestry, so the nex
 
 A weekly workflow (§4) opens or updates one issue labeled `upstream-sync` when upstream `main` moves ahead of the fork's `main`. Every sync then goes through a sync branch, because most syncs need fork-side changes (version, patch, strings) that must never land on `main`:
 
-1. Run `gh repo sync utkarshq/phoneagent --branch main`. Never pass `--force`.
-2. Create `sync/<upstream-version>` from `origin/app` and merge `origin/main` into it with a merge commit.
-3. Resolve conflicts. Then adapt the fork: update `fork/version.properties` if upstream changed its version (reset `forkRevision` to 1); refresh the fork patch if upstream changed `llama.rn` (procedure in `fork/docs/maintaining.md`); update `fork/brand/` entries the brand guard flags; update `fork/DELTA.md`; disable and list any new upstream workflow.
-4. Push the branch and open a pull request into `app`. CI runs `checks` and always runs the full `apk` build for `sync/*` branches.
-5. Merge with a merge commit. Tag a release if wanted.
+1. Fetch upstream and list incoming workflow changes: `git fetch upstream`, then `git diff --name-status origin/main upstream/main -- .github/workflows/`. Review every new or changed workflow. If a new one runs on `push` or on a schedule, disable Actions for the repository during steps 2 and 3, disable the new workflow, then enable Actions again (procedure in `fork/docs/maintaining.md`).
+2. Run `gh repo sync utkarshq/phoneagent --branch main`. Never pass `--force`.
+3. Run `git fetch origin` and check that `origin/main` equals `upstream/main`. `gh repo sync` updates GitHub, not local tracking refs.
+4. Create `sync/<upstream-version>` from `origin/app` and merge `origin/main` into it with a merge commit.
+5. Resolve conflicts. Then adapt the fork: update `fork/version.properties` if upstream changed its version (reset `forkRevision` to 1); refresh the fork patch if upstream changed `llama.rn` (procedure in `fork/docs/maintaining.md`); update `fork/brand/` entries the brand guard flags; update `fork/DELTA.md`; list any newly disabled upstream workflow.
+6. Push the branch and open a pull request into `app`. CI runs `checks` and always runs the full `apk` build for `sync/*` branches.
+7. Merge with a merge commit. Tag a release if wanted.
 
 The sync stays manual on purpose: the token GitHub gives workflows cannot push commits that modify `.github/workflows/`, so an automated sync would fail whenever upstream changes its CI.
 
@@ -157,7 +159,7 @@ Each fallback adds a row to `fork/DELTA.md` if used.
 
 Gradle resolves `file()` paths in this script against `android/app/`; the script reaches fork files through `new File(rootDir, "../fork")`.
 
-- Sets the `prod` flavor's `applicationId` to `io.github.utkarshq.phoneagent`. The `e2e` flavor keeps `com.pocketpalai.e2e`, so upstream's E2E helpers keep working.
+- Sets the `prod` flavor's `applicationId` to `io.github.utkarshq.phoneagent`. The `e2e` flavor keeps `com.pocketpalai.e2e`, so upstream's E2E helpers keep working. The React Native CLI reads the application ID from upstream's Gradle file, so fork debug runs use `yarn android --appId io.github.utkarshq.phoneagent` (documented in `fork/docs/building.md`).
 - Raises `minSdkVersion` to 26, so every supported device shows the adaptive icon. Android 7 devices cannot run the models this fork targets.
 - Sets versionCode and versionName from `fork/version.properties` (§4).
 - Clears the inherited ABI filters and adds only `arm64-v8a`. React Native adds the architectures from `reactNativeArchitectures` again, so release builds also pass `-PreactNativeArchitectures=arm64-v8a`.
@@ -165,7 +167,7 @@ Gradle resolves `file()` paths in this script against `android/app/`; the script
 - Leaves release builds unsigned: sets `buildTypes.release.signingConfig` to `null`. Upstream otherwise falls back to the debug key.
 - Sets the Google Services extension's `missingGoogleServicesStrategy` to `IGNORE`. Plugin 4.4.4 supports it, so builds without `google-services.json` pass and Firebase stays uninitialized.
 - Adds `fork/android/res` to the `prod` source set, which upstream leaves empty.
-- Registers `fork/brand/`, `fork/licenses/`, `fork/metro*.js`, and `src/locales/*.json` as inputs of the React Native bundle task, so incremental builds rebundle after JSON-only changes.
+- Registers `fork/brand/`, `fork/licenses/`, `fork/metro*.js`, `src/locales/*.json`, `src/assets/licenses/phononThirdPartyNotices.json`, and the root `LICENSE` as inputs of the React Native bundle task, so incremental builds rebundle after changes to any overlay input.
 - Fails `preProdReleaseBuild` unless `-PrnllamaBuildFromSource=true` and `-PreactNativeArchitectures=arm64-v8a` come from the command line. Prebuilt `llama.rn` libraries lack the Loyal patch. Other variants, including debug builds, stay unrestricted.
 
 `fork/android/root.gradle` pins every Android library subproject to `rootProject.ext.ndkVersion`, so CI builds with the preinstalled NDK.
@@ -175,13 +177,13 @@ Gradle resolves `file()` paths in this script against `android/app/`; the script
 | Guard | Where | Fails when |
 |---|---|---|
 | Delta | `checks` job | The upstream paths changed between `merge-base(origin/main, HEAD)` and `HEAD` (`--no-renames`) differ from the paths in `fork/DELTA.md`, in either direction; or a workflow file is neither fork-owned nor listed as a disabled upstream workflow |
-| Patch | `yarn install` (postinstall) | patch-package can neither apply a fork patch nor detect it as already applied; or the `explicit-post` marker is missing afterwards. The message names the patch, the installed `llama.rn` version, and the refresh procedure |
+| Patch | `yarn install` (postinstall) | patch-package, run with `--patch-dir fork/patches --error-on-fail`, can neither apply a fork patch nor detect it as already applied; or the `explicit-post` marker is missing afterwards. The script exits with patch-package's status. The message names the patch, the installed `llama.rn` version, and the refresh procedure |
 | Source | Gradle, `preProdReleaseBuild` | A production release build would use prebuilt `llama.rn` libraries or other architectures |
 | Version | Gradle configuration | Upstream's versionName or versionCode differs from `fork/version.properties`, or `forkRevision` is outside 1–99 |
-| Brand | `checks` job | Upstream changed the English text a locale entry was written against; a curated key disappeared; a code literal's occurrence count changed; or a value in any locale mentions PocketPal (any spacing) under an unclassified key |
-| Bundle | `checks` job | The release JS bundle lacks the display name, the rewritten attribution, the fork notices, or the fork URLs, or still contains a replaced upstream literal |
+| Brand | `checks` job | Upstream changed the English text a locale entry was written against; a curated key disappeared; a code literal's occurrence count changed; a value in any locale mentions PocketPal (any spacing) under an unclassified key; or a non-comment line in `src/` (tests excluded) mentions PocketPal without a code-overlay entry |
+| Bundle | `checks` job | The release JS bundle lacks the display name, the rewritten attribution, the fork notices, or the fork URLs; or it still contains a retired upstream URL, or the original English of a renamed value at least 20 characters long. "PocketPal AI" alone is not checked, because attribution keeps it; the brand guard's tests cover the heading replacement |
 | APK | `apk` job | Wrong package ID, any ABI besides `arm64-v8a`, no embedded JS bundle, a core library in the variant list (`rnllama`, `rnllama_v8_2_dotprod`) or its JNI library missing, no `explicit-post` marker in a core library, any `.gguf` or `assets/ggml-hexagon/` entry, a version mismatch, or a signature present |
-| Release | `release` job | The tag differs from `v<versionName>`; the tagged commit is not on `origin/app`; the versionCode is not greater than every earlier `v*` tag's; or the signed APK's certificate differs from `RELEASE_CERT_SHA256` |
+| Release | `release-check` and `release` jobs | The tag differs from `v<versionName>`; the tagged commit is not on the first-parent history of `origin/app`; the versionCode is not greater than every published fork release's; or the signed APK's certificate differs from `RELEASE_CERT_SHA256` |
 
 ## 3. Identity
 
@@ -199,10 +201,15 @@ Metro applies three overlays when it bundles the app. Source files stay identica
    - `rename`: keys where "PocketPal" names the app. In every locale, the overlay replaces "PocketPal AI", "PocketPal", and "Pocket Pal" with the display name. An entry may list `dropLocales`, whose translation is deleted instead, so it falls back to English (for wordplay on the old name).
    - `rewrite`: keys whose meaning changes in the fork, such as support and attribution text. The fork supplies English text and deletes the key from other locales, so the existing English merge in `src/locales/index.ts` shows the fork's English.
    - `keep`: keys left unchanged, each with a reason. PocketPal Plus copy belongs here: `isPlusAvailable()` in `src/services/plus/gate.ts` requires `__PLUS_STORE_GATE__`, which fork builds never set, so no Plus screen can open.
-2. **Code overlay** (`fork/brand/code.json`). Exact string replacements in named source files, each with the expected occurrence count: the "PocketPal AI" heading in `src/screens/AboutScreen/AboutScreen.tsx` becomes the display name; the privacy-policy and terms links there point to `fork/docs/privacy.md` and `LICENSE` in the fork repository.
+2. **Code overlay** (`fork/brand/code.json`). Exact string replacements in named source files, each with the expected occurrence count:
+   - `src/screens/AboutScreen/AboutScreen.tsx`: the "PocketPal AI" heading becomes the display name; the privacy-policy and terms links point to `fork/docs/privacy.md` and `LICENSE` in the fork repository.
+   - `src/utils/exportUtils.ts`: the share message "PocketPal AI Chat Export".
+   - `src/services/localApiServer/chatCompletion.ts` and `connection.ts`: two error messages that local API clients see.
+
+   A `keep` list records the remaining source mentions with reasons: the Hugging Face User-Agent (`src/utils/hfUserAgent.ts`), the internal function name `convertJsonSchemaToPocketPal`, and E2E-only text in `src/__automation__/`.
 3. **Notices overlay** (`fork/licenses/`). The fork prepends sections to the in-app open-source notices (`src/assets/licenses/phononThirdPartyNotices.json`): a fork notice, PocketPal AI's MIT license (from the root `LICENSE`), and the Loyal patch's Apache-2.0 notice with a statement of the fork's changes and the license text. A `rewrite` entry for `about.phononNoticesCredit` mentions both.
 
-`fork/metro.js` writes the overlaid JSON files to `fork/generated/` (gitignored) when Metro loads its config, before Metro indexes files. Its resolver resolves each request normally, then swaps the result when the absolute path is an overlaid file. Its Babel transformer wrapper applies the code overlay and then calls upstream's transformer. The wrapper refuses to start unless upstream's transformer is still `react-native-svg-transformer/react-native`.
+`fork/metro.js` writes the overlaid JSON files to `fork/generated/` (gitignored) when Metro loads its config, before Metro indexes files. Its resolver resolves each request normally, then swaps the result when the absolute path is an overlaid file. Its Babel transformer wrapper applies the code overlay and then calls upstream's transformer with the same arguments, only `src` replaced. The wrapper refuses to start unless upstream's transformer is still `react-native-svg-transformer/react-native`. It exports `getCacheKey()` built from the contents of `fork/brand/overlay.js`, `fork/metro-transformer.js`, `fork/brand/code.json`, and `fork/brand/brand.json`, so a warm Metro cache never serves an obsolete overlay.
 
 Implementation audits every locale. Each value that mentions PocketPal gets an entry in `rename`, `rewrite`, or `keep`. Today that means the 21 English mentions, plus `components.chatEmptyPlaceholder.gettingReadyDescription` in Spanish and `voiceMode.teaserBody` in Portuguese, which mention the brand where English does not.
 
@@ -241,12 +248,12 @@ Before the first stable (non-prerelease) release:
 | Workflow | Jobs (required checks in bold) | Triggers | Does |
 |---|---|---|---|
 | `fork-checks.yml` | **`checks`** | Pull requests to `app`; pushes to `app` | Install with `--frozen-lockfile` (runs the patch guard); rerun the fork postinstall to prove it is idempotent; `yarn lint`; `yarn typecheck`; `yarn test`; `node fork/scripts/test.mjs`; delta guard; brand guard; bundle the release JS and run the bundle guard |
-| `fork-apk.yml` | **`apk`**, then `release` | Pull requests to `app`; manual dispatch; tags `v*` | `apk` decides its scope, builds the arm64 `prodRelease` APK from source, runs the APK guard, and uploads it. On tags, `release` signs and publishes |
+| `fork-apk.yml` | **`apk`**, `release-check`, `release` | Pull requests to `app`; manual dispatch; tags `v*` | `apk` decides its scope, builds the arm64 `prodRelease` APK from source, runs the APK guard, and uploads it. On tags, `release-check` validates the release from a full-history checkout, and `release` signs and publishes after the owner approves |
 | `fork-upstream-watch.yml` | `watch` | Weekly; manual dispatch | Opens or updates the `upstream-sync` issue when upstream `main` is ahead; never pushes |
 
 `checks` checks out with `fetch-depth: 0`, so the delta guard can compute the merge base against `origin/main` from the pull request's merge commit.
 
-`apk` always runs, so a required check never waits on a filtered-out workflow. Its first step decides whether the build is needed, and a failure in that step fails the job instead of skipping it. It builds for tags, manual runs, and pull requests from `sync/*`. On other pull requests it builds unless every changed file matches this skip list: `*.md` anywhere, `docs/**`, `fork/docs/**`, `fork/handoffs/**`, `src/**`, `__mocks__/**`, `jest/**`, `e2e/**`, `fork/**/*.test.mjs`, `fork/scripts/check-*.mjs`, `fork/scripts/test.mjs`, `.github/workflows/fork-checks.yml`, and `.github/workflows/fork-upstream-watch.yml`. JS-only changes still get the bundle check in `checks`.
+`apk` always runs, so a required check never waits on a filtered-out workflow. Its first step decides whether the build is needed, and a failure in that step fails the job instead of skipping it. It builds for tags, manual runs, pull requests from `sync/*`, and any pull request that touches `src/specs/**` (React Native codegen inputs, which compile into native code). On other pull requests it builds unless every changed file matches this skip list: `*.md` anywhere, `docs/**`, `fork/docs/**`, `fork/handoffs/**`, `src/**`, `__mocks__/**`, `jest/**`, `e2e/**`, `fork/**/*.test.mjs`, `fork/scripts/check-*.mjs`, `fork/scripts/test.mjs`, `.github/workflows/fork-checks.yml`, and `.github/workflows/fork-upstream-watch.yml`. JS-only changes still get the bundle check in `checks`.
 
 The APK build ports the steps of the old `loyal-apk.yml` with new triggers; the old repository and branch conditions do not carry over. It frees runner disk space, checks the hosted toolchain, installs CMake 3.22.1 with a checksum check, bundles the JS first to fail fast, then assembles `prodRelease` with `-PrnllamaBuildFromSource=true -PreactNativeArchitectures=arm64-v8a -PrnllamaVariants=rnllama,rnllama_v8_2_dotprod -Pandroid.builder.sdkDownload=false -x :app:syncRNLlamaHtpAssets`.
 
@@ -262,8 +269,9 @@ The APK build ports the steps of the old `loyal-apk.yml` with new triggers; the 
 - One RSA-4096 key in a PKCS#12 keystore, alias `phoneagent`, valid for 10,000 days, subject `CN=utkarshq`, with a random 32-character password. Generated once on the owner's PC.
 - **Working copy:** `%LOCALAPPDATA%\phoneagent\release\` holds the keystore and its password, encrypted with Windows DPAPI for the current user. This copy is for convenience and is not a backup: DPAPI ciphertext is unreadable without this Windows profile.
 - **Owner backup:** the keystore file (encrypted by its password) plus the password, stored by the owner where they survive loss of this PC, such as a password manager entry with the file attached. `fork/scripts/key-restore-check.ps1` reads a keystore copy, prompts for the password, and compares the certificate's SHA-256 with `RELEASE_CERT_SHA256`. The owner runs it against the backup before the first stable release. Prereleases may ship earlier; losing the key in that window forces prerelease users to reinstall.
-- **CI copy:** GitHub environment `release`, deployable only from tags matching `v*`, holds the secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`. The certificate's SHA-256 fingerprint goes in the repository variable `RELEASE_CERT_SHA256`, which is public by design.
-- Only the `release` job uses the environment. It runs no install or build step: it downloads the APK artifact from the `apk` job of the same run. It is the only job with `contents: write`. Pull request runs never receive the secrets.
+- **CI copy:** GitHub environment `release` holds the secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`. It deploys only from tags matching `v*` and requires the owner's approval for every deployment. GitHub runs the workflow file from the tagged commit, so no check inside the workflow can authorize a release; the owner's approval in GitHub is the boundary. Agents never approve `release` deployments. The certificate's SHA-256 fingerprint goes in the repository variable `RELEASE_CERT_SHA256`, which is public by design.
+- Only the `release` job uses the environment. It runs no install or build step: it checks out the tag shallowly for `fork/scripts/verify-apk.sh` and downloads the APK and release notes from the `apk` and `release-check` jobs of the same run. It is the only job with `contents: write`. Pull request runs never receive the secrets.
+- The owner's backup drill also signs and verifies a throwaway JAR with the restored key, proving the private key works and not just the certificate.
 
 ### Versioning
 
@@ -271,16 +279,20 @@ The APK build ports the steps of the old `loyal-apk.yml` with new triggers; the 
 - versionCode = upstreamVersionCode × 100 + forkRevision. For example: 163 × 100 + 1 = 16301.
 - versionName = `<upstreamVersionName>-fork.<forkRevision>`. For example: `1.25.1-fork.1`.
 - Tag = `v<versionName>`.
-- On a new upstream version, reset `forkRevision` to 1. The release guard enforces what matters: each release's versionCode exceeds every earlier tag's, computed from the `fork/version.properties` at that tag.
+- On a new upstream version, reset `forkRevision` to 1. The release guard enforces what matters: each release's versionCode exceeds that of every published fork release (prereleases included), computed from the `fork/version.properties` at each release's tag. The current tag is excluded.
 
 ### Releases
 
-On a tag, `release` runs after `apk` succeeds. It runs the release guard, aligns the APK with `zipalign`, signs it once with `apksigner`, verifies the certificate against `RELEASE_CERT_SHA256`, and creates a GitHub prerelease with these assets:
+Before pushing a tag, run `node fork/scripts/check-release.mjs --tag v<versionName>` locally; it runs the same checks as `release-check`, so a malformed tag is caught before it becomes immutable.
+
+On a tag, `release-check` runs in parallel with `apk`, without privileges: it checks out full history, runs the release guard, extracts the version's section of `fork/CHANGELOG.md`, and passes the expected versionName and versionCode on. `release` waits for both jobs and for the owner's approval. It checks the unsigned APK against the validated versionName and versionCode, aligns it with `zipalign`, signs it once with `apksigner`, verifies the certificate against `RELEASE_CERT_SHA256`, and creates a GitHub prerelease with these assets:
 
 - `phoneagent-<versionName>-arm64-v8a.apk`
 - `SHA256SUMS.txt`
 
 The release body combines that version's section of `fork/CHANGELOG.md` with a standard footer: unofficial build, upstream base version, versionCode, and the certificate fingerprint. Releases stay prereleases until the brand gate passes.
+
+If a release fails after its tag exists, the tag stays (tags are immutable) without a release. Fix the cause, increment `forkRevision`, add a `fork/CHANGELOG.md` section, and tag again.
 
 ## 5. Migration from pocketpal-loyal
 
@@ -296,7 +308,7 @@ Port each change by intent, as clean commits instead of cherry-picks.
 | Loyal hunks appended to `patches/llama.rn+0.13.0-rc.11.patch` | `fork/patches/llama.rn+0.13.0-rc.11.patch`: lines 1298–1421 of the old file, byte for byte. They patch `llama-context.cpp`, `llama-graph.cpp`, `llama-model.cpp`, and `llama-model.h`, which upstream's patch does not touch |
 | Package `com.pocketpalai.loyal` | `io.github.utkarshq.phoneagent` |
 
-The fork patch uses patch-package (`--patch-dir fork/patches`), the same applier as upstream. patch-package recognizes an already-applied patch by test-applying it in reverse, needs the `<package>+<version>.patch` file name, and writes files without Git's line-ending conversion.
+The fork patch uses patch-package (`--patch-dir fork/patches --error-on-fail`), the same applier as upstream. patch-package recognizes an already-applied patch by test-applying it in reverse, needs the `<package>+<version>.patch` file name, and writes files without Git's line-ending conversion. Without `--error-on-fail`, patch-package 8 exits successfully after a failed patch outside CI, so the flag is required.
 
 **Parity with `v1.25.1-loyal.2`:** the same variants (`rnllama`, `rnllama_v8_2_dotprod`) carry `explicit-post`; the APK targets only `arm64-v8a` and embeds the JS bundle; Firebase stays off; the app cold-starts offline.
 
@@ -339,7 +351,7 @@ Model IDs were verified against the OpenCode catalog on 2026-12-27; re-verify th
 
 Sub-project A is done when all of these hold, each backed by fresh command output or a link:
 
-1. `utkarshq/phoneagent` has the §1 settings: Actions on, default branch `app`, the `app`, `main`, and tag rulesets, `checks` and `apk` required on `app`, upstream workflows disabled, Issues on, and the `upstream-sync` label.
+1. `utkarshq/phoneagent` has the §1 settings: Actions on with read-only default token permissions, default branch `app`, the `app`, `main`, and tag rulesets, `checks` and `apk` required on `app`, upstream workflows disabled, Issues on, the `upstream-sync` label, and the `release` environment (tags `v*`, owner approval, secrets, `RELEASE_CERT_SHA256`).
 2. `app` holds the migrated changes in the §2 layout; the delta guard passes and `fork/DELTA.md` lists exactly the hooks in use.
 3. Pull request checks pass on `app`: `checks` (lint, typecheck, Jest, fork tests, delta, brand, and bundle guards) and `apk` (from-source build plus the APK guard).
 4. Prerelease `v1.25.1-fork.1` exists with a signed APK and `SHA256SUMS.txt`, and its certificate matches `RELEASE_CERT_SHA256`.
@@ -361,7 +373,8 @@ These remain with the owner: the Tab S9+ inference test (D), choosing the brand,
 | An APK build takes 45–60 minutes, so sync pull requests wait | Accepted; the `apk` job skips its build on pull requests that cannot affect native code |
 | The hosted runner's NDK or platform versions change | The toolchain check fails fast and names the missing file |
 | The release key is lost | The owner's backup and the restore drill; the README publishes the certificate fingerprint |
-| A tag points at unreviewed code | Tag ruleset; the release guard requires the tagged commit on `app` |
+| A tag points at unreviewed code | Owner approval on the `release` environment; `release-check` requires the commit on the first-parent history of `app`; the tag ruleset keeps published tags immutable |
+| A new upstream workflow runs in the fork when `main` syncs | Pre-sync workflow inspection (§1); read-only default token permissions; the delta guard requires listing it |
 | Users mistake the fork for PocketPal AI | Unofficial notice now; a distinct name and icon before any stable release |
 
 ## Review log
@@ -389,3 +402,19 @@ These remain with the owner: the Tab S9+ inference test (D), choosing the brand,
 | Bootstrap order | §4 |
 
 Reviewer recommendations adopted: clear ABI filters; scope the source guard to `preProdReleaseBuild`; generate overlays before Metro indexes files; `fork/.gitignore`. Not adopted: `git apply` for the fork patch, because Git applies `core.autocrlf` conversion when writing working-tree files on Windows; patch-package gives the same already-applied detection without it.
+
+**Round 2** (cross-family, 2026-12-27): the reviewer accepted both round-1 pushbacks and raised 4 HIGH, 5 MEDIUM, and 1 LOW new findings. Resolved in this revision:
+
+| Finding | Resolution |
+|---|---|
+| Unrestricted tag creation; the tagged commit's workflow runs, so in-workflow guards are not a boundary | Owner approval required on the `release` environment; agents never approve; first-parent check (§4) |
+| `release` lacks history for its checks | Unprivileged `release-check` job with a full-history checkout passes validated metadata and notes to `release` (§4) |
+| Bundle guard would reject required "PocketPal AI" attribution | Negative checks limited to retired URLs and long renamed sentences; heading covered by brand-guard tests (§2) |
+| `gh repo sync` leaves local refs stale | `git fetch origin` and a SHA check before branching (§1) |
+| Bundle inputs miss `LICENSE` and the notices JSON | Registered (§2) |
+| Transformer cache invalidation | `getCacheKey()` over overlay code and inputs (§3) |
+| `src/specs/**` feeds native codegen | Always builds the APK (§4) |
+| Failed or mistyped tags consume versionCodes | Compare with published releases; local pre-tag check; recovery procedure (§4) |
+| patch-package needs `--error-on-fail` | Required and propagated (§2, §5) |
+| New upstream workflows can run before the guard | Pre-sync inspection and handling procedure; read-only default token permissions (§1) |
+| More hard-coded user-visible brand strings | Code overlay covers the chat export and local API messages; a source scan requires every mention to be replaced or kept with a reason (§2, §3) |
