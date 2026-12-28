@@ -129,3 +129,147 @@ jobs:
           path: ${{ env.UNSIGNED_APK }}
           if-no-files-found: error
           compression-level: 0
+
+  release-check:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version-name: ${{ steps.guard.outputs.version-name }}
+      version-code: ${{ steps.guard.outputs.version-code }}
+      display-name: ${{ steps.guard.outputs.display-name }}
+      notes-cert-sha256: ${{ steps.guard.outputs.notes-cert-sha256 }}
+      published-releases: ${{ steps.published.outputs.published-releases }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Record the published releases
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' | LC_ALL=C sort | sha256sum | cut -d ' ' -f 1)
+          echo "Published releases digest: $digest"
+          echo "published-releases=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Release guard
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          node fork/scripts/check-release.mjs --tag "$TAG" --app-ref origin/app --repo "$GITHUB_REPOSITORY" \
+            --cert-sha256 "$CERT_SHA256" --notes-out "$RUNNER_TEMP/release-notes.md" --github-output
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: phoneagent-release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
+  release:
+    needs: [apk, release-check]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION_NAME: ${{ needs.release-check.outputs.version-name }}
+      VERSION_CODE: ${{ needs.release-check.outputs.version-code }}
+      DISPLAY_NAME: ${{ needs.release-check.outputs.display-name }}
+      CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+    steps:
+      - name: Check that no release was published since release-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.release-check.outputs.published-releases }}
+        run: |
+          digest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' | LC_ALL=C sort | sha256sum | cut -d ' ' -f 1)
+          if [[ -z "$EXPECTED" || "$digest" != "$EXPECTED" ]]; then
+            echo "::error::The published releases changed after release-check ran, so its versionCode check is out of date. Choose Re-run all jobs."
+            exit 1
+          fi
+          echo "Published releases unchanged since release-check: $digest"
+
+      - name: Check that the notes name the current certificate
+        env:
+          NOTES_CERT_SHA256: ${{ needs.release-check.outputs.notes-cert-sha256 }}
+        run: |
+          expected=$(tr -d ':' <<< "${CERT_SHA256,,}")
+          if [[ -z "$NOTES_CERT_SHA256" || "$NOTES_CERT_SHA256" != "$expected" ]]; then
+            echo "::error::The notes from release-check name certificate '$NOTES_CERT_SHA256', but RELEASE_CERT_SHA256 is now '$expected'. Choose Re-run all jobs."
+            exit 1
+          fi
+          echo "The notes name the current certificate: $expected"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: phoneagent-unsigned-apk
+          path: ${{ runner.temp }}/unsigned
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: phoneagent-release-notes
+          path: ${{ runner.temp }}/notes
+
+      - name: Select the preinstalled JDK 17
+        run: |
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - name: Check the unsigned APK
+        run: |
+          bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/unsigned/app-prod-release-unsigned.apk" \
+            --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
+
+      - name: Sign
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
+          mkdir -p "$RUNNER_TEMP/dist"
+          bash fork/scripts/sign-apk.sh --in "$RUNNER_TEMP/unsigned/app-prod-release-unsigned.apk" \
+            --out "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" --keystore "$keystore"
+
+      - name: Check the signed APK
+        run: |
+          bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" \
+            --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" --cert-sha256 "$CERT_SHA256"
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          apk="phoneagent-$VERSION_NAME-arm64-v8a.apk"
+          sha256sum "$apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$TAG" "$apk" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "$DISPLAY_NAME $VERSION_NAME" --notes-file "$RUNNER_TEMP/notes/release-notes.md"
