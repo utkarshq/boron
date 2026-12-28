@@ -4,7 +4,7 @@ PhoneAgent is an unofficial fork of [PocketPal AI](https://github.com/a-ghorbani
 
 PhoneAgent keeps PocketPal AI's features and adds:
 
-- LoyalAI's runtime patch for llama.cpp, so models that need its `explicit-post` Hadamard sign mode, such as [Loyal 6GB](https://huggingface.co/LoyalAI/loyal-6gb), run correctly.
+- LoyalAI's runtime patch for llama.cpp, which adds the `explicit-post` Hadamard sign mode that models such as [Loyal 6GB](https://huggingface.co/LoyalAI/loyal-6gb) need. The build checks that the patch is in the app; it has not yet been verified with Loyal inference on a device.
 - Its own package ID, `io.github.utkarshq.phoneagent`, so it installs beside PocketPal AI.
 - Signed APKs for 64-bit ARM Android devices, built from source by GitHub Actions.
 
@@ -28,7 +28,7 @@ PhoneAgent and PocketPal AI do not share models or chats. Download or import you
 
 ## How it differs from PocketPal AI
 
-- Feedback, benchmark sharing, and error and content reports need PocketPal AI's official store builds. In PhoneAgent they show a verification error and send nothing.
+- Feedback, benchmark sharing, and error and content reports need PocketPal AI's official store builds. In PhoneAgent they fail with an error message, and no report is sent.
 - PalsHub listings stay empty, and PalsHub sign-in is unavailable.
 - PocketPal Plus features are unlocked, as in PocketPal AI's source builds.
 

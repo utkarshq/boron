@@ -218,13 +218,15 @@ The release key exists in three places:
 | Working copy | `%LOCALAPPDATA%\phoneagent\release\`: the keystore, and `password.dpapi`, which only this Windows user can decrypt | No |
 | CI copy | The `release` environment's secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`, which GitHub never shows again | No |
 
-Create the backup once: attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry, and store the password that this prints:
+Create the backup once. The owner does this alone, in a local PowerShell window on the build PC, never through an agent, a remote session, or a recorded terminal, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then copy the password to the clipboard; this block never prints it:
 
 ```powershell
 Add-Type -AssemblyName System.Security
 $bytes = [IO.File]::ReadAllBytes("$env:LOCALAPPDATA\phoneagent\release\password.dpapi")
-[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser'))
+Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser')))
 ```
+
+Paste the password into the password manager entry. Then overwrite the clipboard with `Set-Clipboard -Value ' '`. If Windows clipboard history (Win+V) is on, delete the entry there too.
 
 Then run the drill before the first stable release, and once a year after it:
 
