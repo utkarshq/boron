@@ -299,7 +299,7 @@ function Test-Record {
         }
         $text = $Matches[2]
         $fix = $Matches[3]
-        if ($text -cmatch '(CRITICAL|HIGH|MEDIUM|LOW):') {
+        if ($text -cmatch '\b(CRITICAL|HIGH|MEDIUM|LOW):') {
           $problems.Add("${scope}: blocking finding '$item' holds more than one finding; separate them with '; '")
           continue
         }
@@ -363,7 +363,7 @@ if ($failures -gt 0) {
 Write-Host 'Review records: all required blocks present and valid.'
 ```
 
-Rehearsed on 2026-12-28 under Windows PowerShell 5.1, against a scratch repository and a stub `gh`, in 42 cases. 7 valid records and one complete merged set pass: LF and CRLF bodies, both split tasks, a follow-up ID, and two findings with their fixes. 34 broken cases fail, among them:
+Rehearsed on 2026-12-28 under Windows PowerShell 5.1, against a scratch repository and a stub `gh`, in 43 cases. 8 valid records and one complete merged set pass: LF and CRLF bodies, both split tasks, a follow-up ID, two findings with their fixes, and a finding that names `WORKFLOW:`. 34 broken cases fail, among them:
 
 - a missing Reviewer or Verdict;
 - an abbreviated or foreign reviewed commit;
@@ -375,8 +375,6 @@ Rehearsed on 2026-12-28 under Windows PowerShell 5.1, against a scratch reposito
 - a change after the reviewed commit, including one reverted later, one in a path that differs only in case, and a rename onto a bookkeeping path;
 - a `Pending` block;
 - a missing or duplicated pull request.
-
-The checker of the previous plan revision accepted seven of these broken cases.
 
 ## File structure
 
