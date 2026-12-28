@@ -19,28 +19,34 @@ PhoneAgent runs language models on your device. Your chats, models, and settings
 
 PalsHub is not configured in PhoneAgent, so the app sends nothing to it.
 
-The local API server is off by default and is a Plus feature, which PhoneAgent unlocks. When you turn it on, it serves the loaded model to other apps on the phone. If you also turn on "Allow other devices on the network", it listens on every network the phone is on (Wi-Fi, mobile data, hotspot, and VPN), and any device that can reach the phone can use it unless you set an API key. "Allow web apps" lets websites that you open in your browser use it too. Set an API key to limit both.
+The local API server is off by default and is a Plus feature, which PhoneAgent unlocks. When you turn it on, it serves the model loaded on the phone to other apps on the phone. If you also turn on "Allow other devices on the network", it listens on every network the phone is on (Wi-Fi, mobile data, hotspot, and VPN), and any device that can reach the phone can use it unless you set an API key. "Allow web apps" lets websites that you open in your browser use it too. Set an API key to limit both. The server uses plain HTTP: an API key limits who can use it but does not encrypt the traffic, so allow network access only on networks you trust.
 
 ## Permissions
 
 - Camera: when you take a photo or video for a model to analyze, and when you scan a server's QR code to add a remote model.
 - Microphone: for voice input.
 - Notifications: for download and speech playback notifications. The app asks for this permission on Android 14 and later; Android 12 and older show notifications without asking.
-- Storage: on Android 9 and older only, to save an exported chat to your Downloads folder.
+- Storage: on Android 9 and older only, to save an exported chat or Pal to your Downloads folder.
 
 For the camera, the microphone, and storage, Android asks before the app first uses the permission.
 
 ## Android backup
 
-PhoneAgent keeps PocketPal AI's backup settings. When backup is on for your device, Android may include PhoneAgent's chats and settings in your Google account backup, and may copy them to a new phone during a device transfer. Android decides what it backs up, within PhoneAgent's rules: downloaded models and speech models are excluded, and Android backs the app up to the cloud only when it can encrypt the backup with your screen lock. Older Android versions back up only the settings and databases, and only with client-side encryption. The backup is stored in your Google account under Google's terms; PhoneAgent's maintainer cannot read it.
+PhoneAgent keeps PocketPal AI's backup settings. When backup is on for your device, Android may include PhoneAgent's chats and settings in your Google account backup, and may copy them to a new phone during a device transfer. Android decides what it backs up, within PhoneAgent's rules:
+
+- Android 12 and later: downloaded models and speech models are excluded, and Android backs the app up to the cloud only when it can encrypt the backup with your screen lock.
+- Android 9 to 11: Android backs up only the app's settings, its databases, and two small app-state files, and only when it can encrypt the backup with your screen lock.
+- Android 8.0 and 8.1: Android does not back up PhoneAgent's data.
+
+The backup is stored in your Google account under Google's terms; PhoneAgent's maintainer cannot read it.
 
 To keep PhoneAgent out of backups, turn off backup for the device in Android's settings.
 
 ## Your data
 
-Chats, models, and settings are kept in the app's private storage. Deleting a chat or a model in the app removes it from that storage, and uninstalling PhoneAgent deletes all of it. Copies outside the app stay until you delete them yourself:
+Chats, models, and settings are kept in the app's private storage. Deleting a chat removes it from the app's chat database, and deleting a model removes its file from the app's model storage. An export first writes a temporary copy into the app's cache, which can remain there until Android clears the cache. Uninstalling PhoneAgent deletes all of its private storage, including the cache. Copies outside the app can remain until you delete them yourself:
 
-- Chats you export: Android saves them to your Downloads folder, or hands them to the app you pick in the share sheet.
+- Chats and Pals you export: Android saves them to your Downloads folder, or hands them to the app you pick in the share sheet.
 - The original file of a model you import: the app copies the file and leaves the original where it was.
 - An existing Google backup: delete it in your Google account's backup settings.
 

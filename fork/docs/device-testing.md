@@ -62,11 +62,12 @@ Sub-project D: Loyal inference on the device the fork targets.
 5. Pass: the model loads, each reply is coherent text, and the app does not crash. Repeated tokens or gibberish suggest the runtime patch is missing; check that the release's `apk` job printed `APK guard passed`.
 6. Record in an issue: device, Android version, PhoneAgent version, GGUF file name and size, load time, the generation speed the app shows for each reply, and any memory warning.
 
-After a crash, collect the log like this. The crash buffer holds the crashes of every app on the device, so never attach the whole buffer to an issue.
+After a crash, collect the log in one PowerShell window as below. The crash buffer holds the crashes of every app on the device, so never attach the whole buffer to an issue, and never save it inside the repository or a synced folder.
 
-1. Save the buffer to a file on the PC: `adb logcat -d -b crash | Out-File -Encoding utf8 crash.txt`.
-2. Keep only PhoneAgent's entries, those that name `io.github.utkarshq.phoneagent`. A Java crash shows `Process: io.github.utkarshq.phoneagent` under `FATAL EXCEPTION`, and a native crash shows `>>> io.github.utkarshq.phoneagent <<<`.
+1. Save the buffer to a temporary file: `$log = Join-Path $env:TEMP 'phoneagent-crash.txt'; adb logcat -d -b crash | Out-File -Encoding utf8 $log`.
+2. Open the file and keep only PhoneAgent's entries, those that name `io.github.utkarshq.phoneagent`. A Java crash shows `Process: io.github.utkarshq.phoneagent` under `FATAL EXCEPTION`, and a native crash shows `>>> io.github.utkarshq.phoneagent <<<`. If you find no such entry, attach no log.
 3. Remove anything personal, and paste only that excerpt into the issue.
+4. Delete the file: `Remove-Item $log`.
 
 ## Pixel 10a: small-model baseline (owner)
 
@@ -74,5 +75,5 @@ A reference point for later runtime work (sub-project C).
 
 1. Install the latest release.
 2. In the app, download a 1–2 billion parameter model in Q4_K_M from Hugging Face. Use the same file for every later comparison.
-3. Keep the app's default settings and use the three prompts above.
-4. Record the same values as for the Tab S9+. After a crash, collect the log as described there: clear the crash buffer first, and attach only PhoneAgent's entries.
+3. Clear the device's crash buffer with `adb logcat -b crash -c`. Then keep the app's default settings and send the three prompts above.
+4. Record the same values as for the Tab S9+. After a crash, collect the log as the Tab S9+ section describes.

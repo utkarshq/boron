@@ -218,17 +218,19 @@ The release key exists in three places:
 | Working copy | `%LOCALAPPDATA%\phoneagent\release\`: the keystore, and `password.dpapi`, which only this Windows user can decrypt | No |
 | CI copy | The `release` environment's secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`, which GitHub never shows again | No |
 
-Create the backup once. The owner does this alone, in a local PowerShell window on the build PC, never through an agent, a remote session, or a recorded terminal, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then copy the password to the clipboard; this block never prints it:
+Create the backup once. The owner does this alone, at the build PC's own screen, never through an agent, a remote session, a screen share, or a recorded terminal, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then show the password in a window; this block never writes it to the terminal, the clipboard, or a file:
 
 ```powershell
-Add-Type -AssemblyName System.Security
+Add-Type -AssemblyName System.Security, PresentationFramework
 $bytes = [IO.File]::ReadAllBytes("$env:LOCALAPPDATA\phoneagent\release\password.dpapi")
-Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser')))
+$password = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser'))
+[void][Windows.MessageBox]::Show(($password -replace '(.{4})(?!$)', '$1 '), 'PhoneAgent release password')
+Remove-Variable password, bytes
 ```
 
-Paste the password into the password manager entry. Then overwrite the clipboard with `Set-Clipboard -Value ' '`. If Windows clipboard history (Win+V) is on, delete the entry there too.
+The window shows the 32 characters in groups of four. Type them into the password manager entry without the spaces, then close the window. The password contains no `I`, `O`, `l`, `0`, or `1`, so each character reads unambiguously. Do not copy it from the window: Ctrl+C there puts the password on the clipboard, which Windows can keep in its history and sync to your other devices.
 
-Then run the drill before the first stable release, and once a year after it:
+Then run the drill right away to prove the backup, again before the first stable release, and once a year after that:
 
 1. Save the keystore from the backup to a temporary folder.
 2. With JDK 17 in `JAVA_HOME`, run `powershell -NoProfile -File fork/scripts/key-restore-check.ps1 -Keystore <saved keystore>` and type the password from the backup when asked.
