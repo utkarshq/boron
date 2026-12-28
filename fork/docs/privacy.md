@@ -25,10 +25,10 @@ The local API server is off by default and is a Plus feature, which PhoneAgent u
 
 - Camera: when you take a photo or video for a model to analyze, and when you scan a server's QR code to add a remote model.
 - Microphone: for voice input.
-- Notifications: for download and speech playback notifications. Android 14 and later only.
+- Notifications: for download and speech playback notifications. The app asks for this permission on Android 14 and later; Android 12 and older show notifications without asking.
 - Storage: on Android 9 and older only, to save an exported chat to your Downloads folder.
 
-Android asks before the app first uses each permission.
+For the camera, the microphone, and storage, Android asks before the app first uses the permission.
 
 ## Android backup
 
