@@ -13,3 +13,4 @@ if [ ! -d "$OPENCL_HEADERS_DIR" ]; then
 else
     echo "OpenCL headers already present."
 fi
+node fork/scripts/postinstall.mjs || exit 1
