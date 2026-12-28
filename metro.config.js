@@ -35,3 +35,4 @@ const config = {
 };
 
 module.exports = mergeConfig(getDefaultConfig(__dirname), config);
+module.exports = require('./fork/metro')(module.exports);
