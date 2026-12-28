@@ -18,7 +18,7 @@ PhoneAgent needs Android 8.0 or later on a 64-bit ARM device. All releases are p
 2. Check the download: `sha256sum -c SHA256SUMS.txt` must print `OK`.
 3. Check the signer with `apksigner verify --print-certs phoneagent-<version>-arm64-v8a.apk` (Android SDK build-tools). The `certificate SHA-256 digest` must be:
 
-   `(published with the first release)`
+   `c315f76c3e113903eaf7e220e57feb38e742f229e65429096a5ada1f47cf2112`
 
 4. Open the APK on your device, and allow your browser or file manager to install apps when Android asks.
 
