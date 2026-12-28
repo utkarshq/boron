@@ -42,3 +42,38 @@ powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -A
 - `-ExpectStartupCrash <text>`: a negative control instead of the smoke test, for an APK that must not start. After the device check and a fresh install, the script starts the app once, waits 30 seconds, and saves the app's process ID (`control-pid.txt`) and the crash buffer (`control-crash.txt`). It passes only when the app is no longer running and a crash-buffer line contains the text, then uninstalls the APK. It changes no network setting and cannot be combined with `-CheckServices` or `-Screenshots`.
 
 The script boots the AVD on port 5554 unless an emulator already runs there. To go offline it changes only what is not already offline (airplane mode on, Wi-Fi and mobile data off) and restores exactly those settings afterwards. It shuts down an emulator it started unless you pass `-KeepRunning`. It writes logs, screen dumps, and screenshots to `-OutDir` (default: `phoneagent-smoke` in the temp folder).
+
+## Install a release on a device
+
+1. Download the APK and `SHA256SUMS.txt` from the release, and check both as `.github/README.md` describes.
+2. Install with `adb install phoneagent-<version>-arm64-v8a.apk`, or open the file on the device.
+3. PhoneAgent installs beside PocketPal AI and the old PocketPal Loyal build (`com.pocketpalai.loyal`); they share no models or chats. Keep the old app until PhoneAgent runs your models, then uninstall it.
+
+If Android reports a signature conflict, the installed `io.github.utkarshq.phoneagent` was signed with another key than the APK you are installing. Before you uninstall it, export any chats you want to keep. Uninstalling deletes the app's data.
+
+## Galaxy Tab S9+: Loyal 6GB (owner)
+
+Sub-project D: Loyal inference on the device the fork targets.
+
+1. Install the latest release.
+2. Import the Loyal 6GB GGUF from [LoyalAI/loyal-6gb at commit 5a1e0aad](https://huggingface.co/LoyalAI/loyal-6gb/tree/5a1e0aadca6e25468146e0ef18e1f191102de693) through **Models → Add Local Model**. The app copies the file into its own storage, so you need free space for a second copy.
+3. Start with CPU, zero GPU layers, and a context of 512.
+4. Clear the device's crash buffer with `adb logcat -b crash -c`. Then load the model and send three prompts: a greeting, a short factual question, and a request for a 150-word story.
+5. Pass: the model loads, each reply is coherent text, and the app does not crash. Repeated tokens or gibberish suggest the runtime patch is missing; check that the release's `apk` job printed `APK guard passed`.
+6. Record in an issue: device, Android version, PhoneAgent version, GGUF file name and size, load time, the generation speed the app shows for each reply, and any memory warning.
+
+After a crash, collect the log in one PowerShell window as below. The crash buffer holds the crashes of every app on the device, so never attach the whole buffer to an issue, and never save it inside the repository or a synced folder.
+
+1. Save the buffer to a temporary file: `$log = Join-Path $env:TEMP 'phoneagent-crash.txt'; adb logcat -d -b crash | Out-File -Encoding utf8 $log`.
+2. Open the file and keep only PhoneAgent's entries, those that name `io.github.utkarshq.phoneagent`. A Java crash shows `Process: io.github.utkarshq.phoneagent` under `FATAL EXCEPTION`, and a native crash shows `>>> io.github.utkarshq.phoneagent <<<`. If you find no such entry, attach no log.
+3. Remove anything personal, and paste only that excerpt into the issue.
+4. Delete the file: `Remove-Item $log`.
+
+## Pixel 10a: small-model baseline (owner)
+
+A reference point for later runtime work (sub-project C).
+
+1. Install the latest release.
+2. In the app, download a 1–2 billion parameter model in Q4_K_M from Hugging Face. Use the same file for every later comparison.
+3. Clear the device's crash buffer with `adb logcat -b crash -c`. Then keep the app's default settings and send the three prompts above.
+4. Record the same values as for the Tab S9+. After a crash, collect the log as the Tab S9+ section describes.
