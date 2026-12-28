@@ -45,3 +45,4 @@ allprojects {
         }
     }
 }
+apply from: file("../fork/android/root.gradle")

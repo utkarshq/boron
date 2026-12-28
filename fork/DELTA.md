@@ -9,6 +9,8 @@ Every upstream file the fork changes, and every upstream workflow it disables. `
 | `AGENTS.md` | Prepends one line that points agents to `fork/AGENTS.md` | No |
 | `metro.config.js` | Appends `module.exports = require('./fork/metro')(module.exports);` | No |
 | `scripts/postinstall.sh` | Appends `node fork/scripts/postinstall.mjs \|\| exit 1` | No |
+| `android/app/build.gradle` | Appends `apply from: file("../../fork/android/app.gradle")` | No |
+| `android/build.gradle` | Appends `apply from: file("../fork/android/root.gradle")` | No |
 
 ## Disabled upstream workflows
 
