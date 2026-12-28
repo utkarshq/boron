@@ -9,3 +9,4 @@ First PhoneAgent prerelease, based on PocketPal AI 1.25.1.
 - Shows the PhoneAgent name throughout the app. App Info says PhoneAgent is an unofficial fork of PocketPal AI, links to this fork's privacy notice and license, and its open-source notices include the PocketPal AI (MIT) and Loyal runtime patch (Apache-2.0) licenses.
 - Applies LoyalAI's runtime patch to the bundled llama.cpp, so models that need the `explicit-post` Hadamard sign mode, such as Loyal 6GB, load and run.
 - Installs as `io.github.utkarshq.phoneagent` with the PhoneAgent launcher name and a placeholder icon, so it sits beside PocketPal AI. Needs Android 8.0 or later on a 64-bit ARM device.
+- Starts without a Firebase configuration. Benchmark sharing, feedback, and error and content reports need PocketPal AI's official store builds, so they show a verification error and send nothing.
