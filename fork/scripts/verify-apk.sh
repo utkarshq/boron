@@ -65,7 +65,8 @@ else
     cat "$signer_log"
     fail "apksigner could not verify the signed APK"
   fi
-  digests=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$signer_log" | tr -d '\r')
+  # apksigner from build-tools 37 prints "V3.0 Signer: ..."; earlier versions print "Signer #1 ...".
+  digests=$(sed -n -E 's/^(Signer #[0-9]+ |V[0-9]+(\.[0-9]+)* Signer: )certificate SHA-256 digest: //p' "$signer_log" | tr -d '\r')
   expected=$(tr -d ':' <<< "${cert_sha256,,}")
   [[ "$digests" == "$expected" ]] || fail "Expected exactly one signer with certificate SHA-256 $expected, found: ${digests:-none}"
 fi
