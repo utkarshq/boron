@@ -1,0 +1,100 @@
+// PhoneAgent fork: app-module overrides, applied by the last line of android/app/build.gradle.
+// file() here resolves against android/app/, so fork paths start from rootDir (android/).
+def forkDir = new File(rootDir, "../fork").canonicalFile
+def repoDir = forkDir.parentFile
+
+def forkVersion = new Properties()
+new File(forkDir, "version.properties").withInputStream { forkVersion.load(it) }
+def forkProperty = { String name ->
+    def value = forkVersion.getProperty(name)?.trim()
+    if (!value) {
+        throw new GradleException("fork/version.properties is missing ${name}")
+    }
+    return value
+}
+def upstreamVersionName = forkProperty("upstreamVersionName")
+def upstreamVersionCode = forkProperty("upstreamVersionCode").toInteger()
+def forkRevision = forkProperty("forkRevision").toInteger()
+
+if (android.defaultConfig.versionName != upstreamVersionName ||
+        android.defaultConfig.versionCode != upstreamVersionCode) {
+    throw new GradleException(
+        "Upstream's android/app/build.gradle sets ${android.defaultConfig.versionName} (${android.defaultConfig.versionCode}), " +
+        "but fork/version.properties records ${upstreamVersionName} (${upstreamVersionCode}). " +
+        "Update fork/version.properties and reset forkRevision to 1 (fork/docs/maintaining.md).")
+}
+if (forkRevision < 1 || forkRevision > 99) {
+    throw new GradleException("fork/version.properties: forkRevision must be between 1 and 99, found ${forkRevision}")
+}
+
+android {
+    defaultConfig {
+        minSdkVersion 26
+        versionCode upstreamVersionCode * 100 + forkRevision
+        versionName "${upstreamVersionName}-fork.${forkRevision}".toString()
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
+    }
+    productFlavors {
+        prod {
+            applicationId "io.github.utkarshq.phoneagent"
+        }
+    }
+    packaging {
+        jniLibs {
+            // The same APK also runs under an emulator's ARM translation.
+            useLegacyPackaging = true
+        }
+    }
+    buildTypes {
+        release {
+            // Release APKs stay unsigned; only the release job in fork-apk.yml signs.
+            signingConfig = null
+        }
+    }
+    sourceSets {
+        prod {
+            res.srcDir(new File(forkDir, "android/res"))
+        }
+    }
+}
+
+def googleServices = extensions.findByName("googleServices")
+if (googleServices == null) {
+    throw new GradleException(
+        "The Google Services plugin no longer provides the googleServices extension; use the fallback in fork/docs/maintaining.md.")
+}
+googleServices.missingGoogleServicesStrategy =
+    Enum.valueOf(googleServices.missingGoogleServicesStrategy.declaringClass, "IGNORE")
+
+def cliProperties = gradle.startParameter.projectProperties
+def fromSourceOnCli = cliProperties["rnllamaBuildFromSource"] == "true" &&
+    cliProperties["reactNativeArchitectures"] == "arm64-v8a"
+
+tasks.configureEach { task ->
+    if (task.name ==~ /createBundle.+JsAndAssets/) {
+        task.inputs.dir(new File(forkDir, "brand"))
+            .withPropertyName("forkBrand").withPathSensitivity(PathSensitivity.RELATIVE)
+        task.inputs.dir(new File(forkDir, "licenses"))
+            .withPropertyName("forkLicenses").withPathSensitivity(PathSensitivity.RELATIVE)
+        task.inputs.files(fileTree(forkDir) { include "metro*.js" })
+            .withPropertyName("forkMetro").withPathSensitivity(PathSensitivity.RELATIVE)
+        task.inputs.files(fileTree(new File(repoDir, "src/locales")) { include "*.json" })
+            .withPropertyName("forkLocaleInputs").withPathSensitivity(PathSensitivity.RELATIVE)
+        task.inputs.file(new File(repoDir, "src/assets/licenses/phononThirdPartyNotices.json"))
+            .withPropertyName("forkNoticesInput").withPathSensitivity(PathSensitivity.RELATIVE)
+        task.inputs.file(new File(repoDir, "LICENSE"))
+            .withPropertyName("forkLicenseInput").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    if (task.name == "preProdReleaseBuild") {
+        task.doFirst {
+            if (!fromSourceOnCli) {
+                throw new GradleException(
+                    "prodRelease builds need -PrnllamaBuildFromSource=true and -PreactNativeArchitectures=arm64-v8a " +
+                    "on the command line: prebuilt llama.rn libraries lack the Loyal patch (fork/docs/building.md).")
+            }
+        }
+    }
+}
