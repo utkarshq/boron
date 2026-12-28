@@ -7,7 +7,7 @@ Work board for the PhoneAgent fork: one row per work ID. States: `todo`, `in pro
 | PA-FND-001 | Repository settings and rulesets | Orchestrator | none | done | none |
 | PA-FND-002 | Coordination scaffolding | Builder: TS, Kotlin, tests | `feature/PA-FND-002-scaffolding` | done | none |
 | PA-FND-003 | Fork tests, delta guard, `checks` workflow | Builder: TS, Kotlin, tests | `feature/PA-FND-003-checks` | done | none |
-| PA-FND-004 | Brand data, overlays, brand guard | Builder: TS, Kotlin, tests | | todo | |
+| PA-FND-004 | Brand data, overlays, brand guard | Builder: TS, Kotlin, tests | `feature/PA-FND-004-brand` | done | none |
 | PA-FND-005 | Metro integration and bundle guard | Builder: TS, Kotlin, tests | | todo | |
 | PA-FND-006 | Fork patch and postinstall | Builder: Gradle, CI, shell | | todo | |
 | PA-FND-007 | Gradle overrides, version, launcher icon | Builder: Gradle, CI, shell | | todo | |
