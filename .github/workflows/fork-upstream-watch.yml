@@ -1,0 +1,92 @@
+name: Fork upstream watch
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Fork branch or commit to compare with upstream main (tests pass an older commit)
+        required: false
+        default: main
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: fork-upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM_REPO: a-ghorbani/pocketpal-ai
+      BASE: ${{ inputs.base || 'main' }}
+    steps:
+      - name: Compare upstream main with the fork and update the sync issue
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid base: $BASE"
+            exit 1
+          fi
+          upstream_head="${UPSTREAM_REPO/\//:}:main"
+          compare="$RUNNER_TEMP/compare.json"
+          gh api "repos/$GH_REPO/compare/$BASE...$upstream_head" > "$compare"
+          ahead=$(jq -r '.ahead_by' "$compare")
+          behind=$(jq -r '.behind_by' "$compare")
+          echo "Upstream main is $ahead commit(s) ahead of $BASE and $behind behind it."
+          if (( behind > 0 )); then
+            echo "::warning::$BASE has $behind commit(s) that upstream main lacks; the fork's main must mirror upstream (fork/docs/maintaining.md#sync-with-upstream)."
+          fi
+          if (( ahead == 0 )); then
+            echo "Nothing to sync."
+            exit 0
+          fi
+
+          upstream_sha=$(gh api "repos/$UPSTREAM_REPO/commits/main" --jq .sha)
+          gradle=$(gh api "repos/$UPSTREAM_REPO/contents/android/app/build.gradle?ref=$upstream_sha" --jq .content | base64 --decode)
+          version_name=unknown
+          version_code=unknown
+          name_pattern='versionName "([^"]+)"'
+          code_pattern='versionCode ([0-9]+)'
+          if [[ "$gradle" =~ $name_pattern ]]; then version_name=${BASH_REMATCH[1]}; fi
+          if [[ "$gradle" =~ $code_pattern ]]; then version_code=${BASH_REMATCH[1]}; fi
+          workflows=$(jq -r '.files[]? | select(.filename | startswith(".github/workflows/")) | "- \(.status): `\(.filename)`"' "$compare")
+          files=$(jq '.files | length' "$compare")
+
+          body="$RUNNER_TEMP/issue.md"
+          {
+            echo "Upstream main ([$UPSTREAM_REPO](https://github.com/$UPSTREAM_REPO)) is $ahead commit(s) ahead of this fork's \`$BASE\`."
+            echo
+            echo "- Upstream head: [\`${upstream_sha:0:12}\`](https://github.com/$UPSTREAM_REPO/commit/$upstream_sha), versionName \`$version_name\`, versionCode \`$version_code\`"
+            echo "- Compare: https://github.com/$GH_REPO/compare/$BASE...$upstream_head"
+            echo
+            echo "Incoming workflow changes:"
+            echo
+            echo "${workflows:-None.}"
+            if (( files >= 300 )); then
+              echo
+              echo "The comparison lists only the first 300 changed files, so check workflow changes locally."
+            fi
+            echo
+            echo "Sync with [the procedure](https://github.com/$GH_REPO/blob/app/fork/docs/maintaining.md#sync-with-upstream). The upstream watch last updated this issue on $(date -u +%Y-%m-%d)."
+          } > "$body"
+          cat "$body"
+
+          title="Upstream main is $ahead commit(s) ahead"
+          number=$(gh issue list --label upstream-sync --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$number" ]]; then
+            gh issue edit "$number" --title "$title" --body-file "$body"
+            echo "Updated issue #$number"
+          else
+            gh issue create --title "$title" --label upstream-sync --body-file "$body"
+          fi
