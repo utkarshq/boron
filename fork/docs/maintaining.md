@@ -218,7 +218,7 @@ The release key exists in three places:
 | Working copy | `%LOCALAPPDATA%\phoneagent\release\`: the keystore, and `password.dpapi`, which only this Windows user can decrypt | No |
 | CI copy | The `release` environment's secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`, which GitHub never shows again | No |
 
-Create the backup once. The owner does this alone, at the build PC's own screen, never through an agent, a remote session, a screen share, or a recorded terminal, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then show the password in a window; this block never writes it to the terminal, the clipboard, or a file:
+Create the backup once. The owner does this alone, at the build PC's own screen, never through an agent, a remote session, or a screen share, and never while anything records the screen, such as a screen recorder or Windows Recall, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then show the password in a window; this block never writes it to the terminal, the clipboard, or a file:
 
 ```powershell
 Add-Type -AssemblyName System.Security, PresentationFramework
@@ -228,7 +228,7 @@ $password = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData
 Remove-Variable password, bytes
 ```
 
-The window shows the 32 characters in groups of four. Type them into the password manager entry without the spaces, then close the window. The password contains no `I`, `O`, `l`, `0`, or `1`, so each character reads unambiguously. Do not copy it from the window: Ctrl+C there puts the password on the clipboard, which Windows can keep in its history and sync to your other devices.
+The window shows the 32 characters in groups of four. Type them into the password manager entry without the spaces, then close the window. The password leaves out `I`, `O`, `l`, `0`, and `1`, which are easy to misread, and the drill below shows whether you typed it correctly. Do not copy it from the window: Ctrl+C there puts the password on the clipboard, which Windows can keep in its history and sync to your other devices.
 
 Then run the drill right away to prove the backup, again before the first stable release, and once a year after that:
 

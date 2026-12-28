@@ -36,7 +36,7 @@ PhoneAgent keeps PocketPal AI's backup settings. When backup is on for your devi
 
 - Android 12 and later: downloaded models and speech models are excluded, and Android backs the app up to the cloud only when it can encrypt the backup with your screen lock.
 - Android 9 to 11: Android backs up only the app's settings, its databases, and two small app-state files, and only when it can encrypt the backup with your screen lock.
-- Android 8.0 and 8.1: Android does not back up PhoneAgent's data.
+- Android 8.1 and older: Android does not back up PhoneAgent's data.
 
 The backup is stored in your Google account under Google's terms; PhoneAgent's maintainer cannot read it.
 
