@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.patch -text
+*.png binary
+*.jar binary
+*.p12 binary
