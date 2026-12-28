@@ -11,6 +11,7 @@ Every upstream file the fork changes, and every upstream workflow it disables. `
 | `scripts/postinstall.sh` | Appends `node fork/scripts/postinstall.mjs \|\| exit 1` | No |
 | `android/app/build.gradle` | Appends `apply from: file("../../fork/android/app.gradle")` | No |
 | `android/build.gradle` | Appends `apply from: file("../fork/android/root.gradle")` | No |
+| `android/app/src/main/java/com/pocketpalai/MainApplication.kt` | Leaves out the App Check package when there is no default Firebase app | Yes, first candidate |
 
 ## Disabled upstream workflows
 
