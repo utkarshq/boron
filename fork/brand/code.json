@@ -1,0 +1,66 @@
+{
+  "replace": [
+    {
+      "file": "src/screens/AboutScreen/AboutScreen.tsx",
+      "from": "PocketPal AI",
+      "to": "{{displayName}}",
+      "count": 1,
+      "reason": "App Info heading"
+    },
+    {
+      "file": "src/screens/AboutScreen/AboutScreen.tsx",
+      "from": "'https://pocketpal.dev/privacy-policy'",
+      "to": "'{{privacyUrl}}'",
+      "count": 1,
+      "reason": "Privacy policy link"
+    },
+    {
+      "file": "src/screens/AboutScreen/AboutScreen.tsx",
+      "from": "'https://pocketpal.dev/terms'",
+      "to": "'{{termsUrl}}'",
+      "count": 1,
+      "reason": "Terms link"
+    },
+    {
+      "file": "src/utils/exportUtils.ts",
+      "from": "'PocketPal AI Chat Export'",
+      "to": "'{{displayName}} Chat Export'",
+      "count": 1,
+      "reason": "Share sheet message for chat exports"
+    },
+    {
+      "file": "src/services/localApiServer/chatCompletion.ts",
+      "from": "'No local model is loaded in PocketPal'",
+      "to": "'No local model is loaded in {{displayName}}'",
+      "count": 1,
+      "reason": "Error that local API clients see"
+    },
+    {
+      "file": "src/services/localApiServer/connection.ts",
+      "from": "in PocketPal, Local API server.",
+      "to": "in {{displayName}}, Local API server.",
+      "count": 1,
+      "reason": "Error that local API clients see"
+    }
+  ],
+  "keep": [
+    {
+      "file": "src/utils/hfUserAgent.ts",
+      "literal": "PocketPal/",
+      "count": 1,
+      "reason": "Hugging Face User-Agent; revisit at the brand gate"
+    },
+    {
+      "file": "src/utils/palshub-template-parser.ts",
+      "literal": "convertJsonSchemaToPocketPal",
+      "count": 2,
+      "reason": "Internal function name, never shown"
+    },
+    {
+      "file": "src/__automation__/ttsAutomation.ts",
+      "literal": "PocketPal runs language models on your phone, fully offline.",
+      "count": 1,
+      "reason": "E2E automation sample text, not part of user flows"
+    }
+  ]
+}

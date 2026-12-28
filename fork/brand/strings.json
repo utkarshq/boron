@@ -1,0 +1,91 @@
+{
+  "rename": {
+    "settings.internetSearch.description": {
+      "en": "Let Pals search the web with their own tools. Bring your own API key \u2014 PocketPal never holds your keys or routes your queries."
+    },
+    "settings.internetSearch.consentDescription": {
+      "en": "When a Pal searches the web, your query is sent to the selected provider over the internet. When a Pal reads a page, the URL and page content may instead be sent to a default reader service (r.jina.ai) if the selected provider has no native reader. Keys and queries are never sent to PocketPal."
+    },
+    "about.tourDescription": {
+      "en": "Replay the welcome screens to see what PocketPal AI offers."
+    },
+    "feedback.description": {
+      "en": "Your voice matters! Tell us how PocketPal AI is helping you and what we can do to make it even more useful."
+    },
+    "feedback.useCase.label": {
+      "en": "What are you using PocketPal AI for?"
+    },
+    "feedback.usageFrequency.label": {
+      "en": "How often do you use PocketPal AI? (Optional)"
+    },
+    "components.chatEmptyPlaceholder.noModelsDescription": {
+      "en": "Download a model to start chatting with PocketPal"
+    },
+    "components.chatEmptyPlaceholder.gettingReadyDescription": {
+      "en": "We\u2019ll let you know the moment your pal can chat. Tap the banner up top to see how it\u2019s going.",
+      "dropLocales": ["es"],
+      "reason": "The Spanish text explains the PocketPal name as wordplay (tu amigo de bolsillo), so Spanish falls back to English."
+    },
+    "components.modelErrorReportSheet.privacyNote": {
+      "en": "Help us improve PocketPal by sharing details about this error. Review below what will be shared - you can deselect any items you prefer not to include."
+    },
+    "components.modelErrorReportSheet.success.message": {
+      "en": "Thank you for helping us improve PocketPal. Your report will help us fix this issue."
+    },
+    "camera.permissionMessage": {
+      "en": "PocketPal needs camera access to analyze images"
+    },
+    "video.permissionMessage": {
+      "en": "PocketPal needs camera access for video analysis"
+    },
+    "voiceAndSpeech.speakingNotificationTitle": {
+      "en": "PocketPal is speaking"
+    },
+    "voiceMode.teaserBody": {
+      "en": "Talk hands-free. It answers aloud.",
+      "reason": "English does not mention the brand; the Portuguese translation does."
+    },
+    "onboarding.splash.brand": {
+      "en": "PocketPal"
+    },
+    "onboarding.screen1.eyebrow": {
+      "en": "Welcome to PocketPal"
+    }
+  },
+  "rewrite": {
+    "about.supportProjectDescription": {
+      "en": "If you enjoy using PocketPal AI, please consider supporting the project by:",
+      "text": "{{displayName}} is an unofficial fork of PocketPal AI by a-ghorbani, used under the MIT license. If you enjoy it, please consider supporting the original project by:"
+    },
+    "about.phononNoticesCredit": {
+      "en": "Phonon voice model and voices by Gradium, licensed under Apache-2.0. Built on Pocket TTS and the Mimi codec by Kyutai.",
+      "text": "{{displayName}} includes PocketPal AI by a-ghorbani (MIT) and the Loyal runtime patch by LoyalAI (Apache-2.0). Phonon voice model and voices by Gradium, licensed under Apache-2.0. Built on Pocket TTS and the Mimi codec by Kyutai."
+    }
+  },
+  "keep": {
+    "voiceMode.startLockedLabel": {
+      "en": "Hands-free voice, PocketPal Plus",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    },
+    "plus.eyebrow": {
+      "en": "PocketPal Plus",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    },
+    "plus.subline": {
+      "en": "Plus keeps PocketPal free and open source. The extra features are our thanks.",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    },
+    "plus.unsupportedSubline": {
+      "en": "Plus features don't run on this phone yet. You can still support PocketPal.",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    },
+    "plus.thanksHeadline": {
+      "en": "Thank you for keeping PocketPal going.",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    },
+    "plus.sidebar.title": {
+      "en": "PocketPal Plus",
+      "reason": "Plus copy: isPlusAvailable() needs __PLUS_STORE_GATE__, which fork builds never set, so no Plus screen or locked state appears."
+    }
+  }
+}
