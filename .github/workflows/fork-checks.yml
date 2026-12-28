@@ -1,0 +1,52 @@
+name: Fork checks
+
+on:
+  pull_request:
+    branches: [app]
+  push:
+    branches: [app]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      HUSKY: '0'
+      RNLLAMA_SKIP_POSTINSTALL: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: corepack yarn install --frozen-lockfile --non-interactive
+
+      - name: Lint
+        run: corepack yarn lint
+
+      - name: Typecheck
+        run: corepack yarn typecheck
+
+      - name: Jest
+        run: corepack yarn test --ci
+
+      - name: Fork tests
+        run: node fork/scripts/test.mjs
+
+      - name: Delta guard
+        run: node fork/scripts/check-delta.mjs
