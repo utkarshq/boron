@@ -50,3 +50,6 @@ jobs:
 
       - name: Delta guard
         run: node fork/scripts/check-delta.mjs
+
+      - name: Brand guard
+        run: node fork/scripts/check-brand.mjs
