@@ -1,0 +1,131 @@
+name: Fork APK
+
+on:
+  pull_request:
+    branches: [app]
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/tags/v') && 'fork-apk-release' || format('fork-apk-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      HUSKY: '0'
+      RNLLAMA_SKIP_POSTINSTALL: '1'
+      FORK_VARIANTS: rnllama,rnllama_v8_2_dotprod
+      UNSIGNED_APK: android/app/build/outputs/apk/prod/release/app-prod-release-unsigned.apk
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Decide whether this run needs the APK
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: node fork/scripts/apk-scope.mjs
+
+      - name: Read the fork version
+        id: version
+        run: node fork/scripts/version.mjs --github-output
+
+      - if: steps.scope.outputs.build == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Free build space on the hosted runner
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          df -h "$GITHUB_WORKSPACE"
+          sudo rm -rf -- /usr/local/.ghcup/ghc /usr/share/dotnet/sdk /usr/share/dotnet/packs /usr/share/swift/usr
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Check the hosted toolchain
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          for required in \
+            "$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            "$ANDROID_HOME/build-tools/37.0.0/source.properties" \
+            "$ndk/source.properties"
+          do
+            if [[ ! -f "$required" ]]; then
+              echo "::error::Missing preinstalled Android toolchain file: $required"
+              exit 1
+            fi
+          done
+
+          # The speech libraries require CMake 3.22.1, which the runner no longer includes.
+          bundle=cmake-3.22.1-linux-x86_64
+          archive="$RUNNER_TEMP/$bundle.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/Kitware/CMake/releases/download/v3.22.1/$bundle.tar.gz" -o "$archive"
+          printf '%s  %s\n' 73565c72355c6652e9db149249af36bcab44d9d478c5546fd926e69ad6b43640 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          ninja=$(command -v ninja)
+          ln -s "$ninja" "$RUNNER_TEMP/$bundle/bin/ninja"
+          printf 'cmake.dir=%s/%s\n' "$RUNNER_TEMP" "$bundle" > android/local.properties
+
+      - name: Install and patch dependencies
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          corepack yarn install --frozen-lockfile --non-interactive
+          corepack yarn cache clean
+
+      - name: Assemble the unsigned prodRelease APK
+        if: steps.scope.outputs.build == 'true'
+        working-directory: android
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          gradle_args=(--no-daemon --console=plain --max-workers=2
+            -PrnllamaBuildFromSource=true -PreactNativeArchitectures=arm64-v8a "-PrnllamaVariants=$FORK_VARIANTS"
+            -Pandroid.builder.sdkDownload=false -x :app:syncRNLlamaHtpAssets)
+          # Fail on bundling before the expensive native compilation.
+          ./gradlew "${gradle_args[@]}" :app:createBundleProdReleaseJsAndAssets
+          ./gradlew "${gradle_args[@]}" :app:assembleProdRelease
+
+      - name: APK guard
+        if: steps.scope.outputs.build == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version-name }}
+          VERSION_CODE: ${{ steps.version.outputs.version-code }}
+        run: |
+          bash fork/scripts/verify-apk.sh --apk "$UNSIGNED_APK" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
+          # The guard must reject a wrong package ID.
+          log="$RUNNER_TEMP/apk-guard-mutation.log"
+          if bash fork/scripts/verify-apk.sh --apk "$UNSIGNED_APK" --version-name "$VERSION_NAME" \
+              --version-code "$VERSION_CODE" --package com.pocketpalai > "$log" 2>&1; then
+            cat "$log"
+            echo "::error::The APK guard accepted the wrong package ID"
+            exit 1
+          fi
+          grep -Fq "Expected package com.pocketpalai" "$log"
+
+      - if: steps.scope.outputs.build == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: phoneagent-unsigned-apk
+          path: ${{ env.UNSIGNED_APK }}
+          if-no-files-found: error
+          compression-level: 0
