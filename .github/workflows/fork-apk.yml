@@ -122,6 +122,29 @@ jobs:
           fi
           grep -Fq "Expected package com.pocketpalai" "$log"
 
+      - name: Check the release signing path with a throwaway key
+        if: steps.scope.outputs.build == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version-name }}
+          VERSION_CODE: ${{ steps.version.outputs.version-code }}
+          RELEASE_KEYSTORE_PASSWORD: throwaway-ci-key
+        run: |
+          work=$(mktemp -d)
+          keytool -genkeypair -keystore "$work/throwaway.p12" -storetype PKCS12 -alias phoneagent -keyalg RSA -keysize 2048 -validity 2 -dname CN=phoneagent-ci -storepass:env RELEASE_KEYSTORE_PASSWORD
+          keytool -exportcert -keystore "$work/throwaway.p12" -storetype PKCS12 -alias phoneagent -storepass:env RELEASE_KEYSTORE_PASSWORD -file "$work/throwaway.der"
+          cert=$(sha256sum "$work/throwaway.der" | cut -d ' ' -f 1)
+          bash fork/scripts/sign-apk.sh --in "$UNSIGNED_APK" --out "$work/signed.apk" --keystore "$work/throwaway.p12"
+          bash fork/scripts/verify-apk.sh --apk "$work/signed.apk" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" --cert-sha256 "$cert"
+          # The guard must reject a wrong signing certificate.
+          log="$RUNNER_TEMP/apk-guard-certificate.log"
+          if bash fork/scripts/verify-apk.sh --apk "$work/signed.apk" --version-name "$VERSION_NAME" \
+              --version-code "$VERSION_CODE" --cert-sha256 0000000000000000000000000000000000000000000000000000000000000000 > "$log" 2>&1; then
+            cat "$log"
+            echo "::error::The APK guard accepted a wrong signing certificate"
+            exit 1
+          fi
+          grep -Fq "Expected exactly one signer with certificate SHA-256 0000000000000000000000000000000000000000000000000000000000000000" "$log"
+
       - if: steps.scope.outputs.build == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
