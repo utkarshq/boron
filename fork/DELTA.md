@@ -7,6 +7,7 @@ Every upstream file the fork changes, and every upstream workflow it disables. `
 | File | Hook | Upstream PR |
 |---|---|---|
 | `AGENTS.md` | Prepends one line that points agents to `fork/AGENTS.md` | No |
+| `metro.config.js` | Appends `module.exports = require('./fork/metro')(module.exports);` | No |
 
 ## Disabled upstream workflows
 

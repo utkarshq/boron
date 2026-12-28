@@ -53,3 +53,15 @@ jobs:
 
       - name: Brand guard
         run: node fork/scripts/check-brand.mjs
+
+      - name: Bundle the release JS
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle-assets"
+          corepack yarn react-native bundle --platform android --dev false --minify false \
+            --entry-file index.js --bundle-output "$RUNNER_TEMP/index.android.bundle" \
+            --assets-dest "$RUNNER_TEMP/bundle-assets"
+
+      - name: Bundle guard
+        run: node fork/scripts/check-bundle.mjs "$RUNNER_TEMP/index.android.bundle"
