@@ -6054,6 +6054,8 @@ A reference point for later runtime work (sub-project C).
 
 `fork/docs/decisions/0001-public-github-fork.md`:
 
+Historical: ADR 0001 as first written. The maintained text is `fork/docs/decisions/0001-public-github-fork.md`.
+
 ```markdown
 # ADR 0001: Public GitHub fork
 
@@ -6193,6 +6195,8 @@ The codename is `phoneagent` and the display name is PhoneAgent until the brand 
 ```
 
 `fork/docs/decisions/0006-one-release-key-signed-in-ci.md`:
+
+Historical: ADR 0006 as first written. The maintained text is `fork/docs/decisions/0006-one-release-key-signed-in-ci.md`.
 
 ```markdown
 # ADR 0006: One release key, used only by the release job
@@ -6652,8 +6656,14 @@ git push origin v1.25.1-fork.1
 - [ ] **Step 10: Hand the approval to the owner**
 
 ```powershell
-$sha = git rev-list -n 1 v1.25.1-fork.1
-$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha | Out-String | ConvertFrom-Json) | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha } | Select-Object -First 1).databaseId
+$sha = git rev-parse --verify 'refs/tags/v1.25.1-fork.1^{commit}'
+if ($LASTEXITCODE -ne 0) { throw 'The tag did not resolve to a commit' }
+$raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
+if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
+$rows = $raw | ConvertFrom-Json
+$runs = @($rows | Where-Object { $_.headBranch -ceq 'v1.25.1-fork.1' -and $_.headSha -ceq $sha })
+if ($runs.Count -ne 1) { throw "Expected one run for the tag and its commit, found $($runs.Count)" }
+$run = $runs[0].databaseId
 gh run view $run --repo utkarshq/phoneagent --json status,jobs --jq '{status, jobs: [.jobs[] | {name, status, conclusion}]}'
 ```
 
@@ -6678,7 +6688,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The tag did not resolve to a commit' }
 $raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
 if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
 $rows = $raw | ConvertFrom-Json
-$runs = @($rows | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha })
+$runs = @($rows | Where-Object { $_.headBranch -ceq 'v1.25.1-fork.1' -and $_.headSha -ceq $sha })
 if ($runs.Count -ne 1) { throw "Expected one run for the tag and its commit, found $($runs.Count)" }
 $run = $runs[0].databaseId
 if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
@@ -6987,15 +6997,21 @@ A criterion that does not hold stops the close-out: fix it through its own pull 
 
 - [ ] **Step 7: Commit, pull request, review, and merge**
 
-Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and look at each screenshot for a user name or a path. The block below stops at the first failure and pushes last, after the staged list, the redaction, and the resulting commit's author and committer are checked. Both searches cover the close-out files only; the screenshots and the pull request evidence get the separate manual review:
+Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and look at each screenshot for a user name or a path. The block below stops at the first failure and pushes last, after the proposed identities, the staged list, the redaction, and the resulting commit's author and committer are checked. Both searches cover the close-out files only; the screenshots and the pull request evidence get the separate manual review:
 
 ```powershell
 node fork/scripts/test.mjs
 if ($LASTEXITCODE -ne 0) { throw 'fork tests failed' }
 $files = @('fork/STATUS.md', 'fork/docs/device-testing.md', 'fork/handoffs/active/PA-UP-001-app-check.md') + (@('launcher.png', 'app-info.png', 'notices-1.png', 'notices-2.png') | ForEach-Object { "fork/docs/screenshots/v1.25.1-fork.1/$_" })
+$noreply = '<[^>]+@users\.noreply\.github\.com>'
+$author = git var GIT_AUTHOR_IDENT
+if ($LASTEXITCODE -ne 0) { throw 'git var GIT_AUTHOR_IDENT failed' }
+$committer = git var GIT_COMMITTER_IDENT
+if ($LASTEXITCODE -ne 0) { throw 'git var GIT_COMMITTER_IDENT failed' }
+if (($author -notmatch $noreply) -or ($committer -notmatch $noreply)) { throw 'The author or committer address is not a GitHub noreply address' }
 git add -- $files
 if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
-$staged = @(git diff --cached --name-only)
+$staged = @(git diff --cached --name-only --no-renames)
 if ($LASTEXITCODE -ne 0) { throw 'git diff failed' }
 if ((($staged | Sort-Object) -join "`n") -cne (($files | Sort-Object) -join "`n")) { throw "The staged files are not exactly the seven close-out files: $staged" }
 git grep --cached -n -i -F -e $env:USERNAME -e $env:COMPUTERNAME -- $files

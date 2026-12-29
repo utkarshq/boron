@@ -94,16 +94,22 @@ The check runs three times in a sync: before Actions come back on (step 4), righ
 if (-not $up) { throw 'Run step 1 first: $up is not set' }
 $listed = @(gh api --paginate "repos/utkarshq/phoneagent/actions/workflows?per_page=100" --jq '.workflows[] | [.path, .state] | @tsv')
 if ($LASTEXITCODE -ne 0) { throw 'Listing the workflows failed' }
+$entries = @($listed | ForEach-Object { $path, $state = $_ -split "`t", 2; [pscustomobject]@{ Path = $path; State = $state } })
 $files = @(git ls-tree --name-only $up .github/workflows/)
 if ($LASTEXITCODE -ne 0) { throw 'git ls-tree failed' }
 if ($files.Count -eq 0) { throw 'The list of upstream workflows is empty' }
-$notDisabled = @($files | Where-Object { $file = $_; @($listed | Where-Object { $_ -like "$file`tdisabled_*" }).Count -eq 0 })
-if ($notDisabled.Count -gt 0) { "Not listed, or not disabled:"; $notDisabled } else { 'Every upstream workflow is listed and disabled.' }
+$problems = @(foreach ($file in $files) {
+  $match = @($entries | Where-Object { $_.Path -ceq $file })
+  if ($match.Count -ne 1) { "${file}: listed $($match.Count) times" }
+  elseif ($match[0].State -cnotlike 'disabled_*') { "${file}: $($match[0].State)" }
+})
+if ($problems.Count -gt 0) { $problems; throw 'An upstream workflow is missing, listed more than once, or not disabled' }
+'Every upstream workflow is listed once and disabled.'
 ```
 
-`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file in the second list, must appear in the first list in a `disabled_` state, also when an earlier run of the check showed it disabled. Disable each one that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then run the block again.
+`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file that `git ls-tree` lists, must appear in the GitHub list exactly once, with a state that starts with `disabled_`, also when an earlier run of the check showed it disabled. Paths and states are compared as written, case included, and a file name is never a pattern. The block throws, after printing each problem, instead of printing a list. Disable each workflow that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then run the block again.
 
-A workflow that the first list does not show, or that is not `disabled_` after the second run, stops the sync with Actions off, and the owner decides how to go on. Leaving Actions off is no way through, because the pull request into `app` needs the `checks` and `apk` runs. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`, and the sync stops there.
+A workflow that the GitHub list does not show, or that is not `disabled_` after the second run, stops the sync with Actions off, and the owner decides how to go on. Leaving Actions off is no way through, because the pull request into `app` needs the `checks` and `apk` runs. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`, and the sync stops there.
 
 ## Refresh the fork patch
 
@@ -182,7 +188,7 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    $raw = gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --event push --commit $sha --limit 5 --json status,conclusion,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
    $rows = $raw | ConvertFrom-Json
-   $runs = @($rows | Where-Object { $_.headSha -eq $sha })
+   $runs = @($rows | Where-Object { $_.headSha -ceq $sha })
    if ($runs.Count -ne 1) { throw "Expected one checks run for $sha, found $($runs.Count)" }
    if ($runs[0].status -ne 'completed') { "The checks run for $sha is $($runs[0].status): wait" }
    elseif ($runs[0].conclusion -ne 'success') { throw "The checks run for $sha ended with $($runs[0].conclusion)" }
@@ -228,13 +234,13 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
    $environment = Get-Json "$repo/environments/release"
    Assert-That ($environment.can_admins_bypass -eq $false) 'can_admins_bypass is not false'
    Assert-That (($environment.deployment_branch_policy.custom_branch_policies -eq $true) -and ($environment.deployment_branch_policy.protected_branches -eq $false)) 'the deployment branch policy is not custom'
-   $review = @($environment.protection_rules | Where-Object { $_.type -eq 'required_reviewers' })
-   Assert-That (($review.Count -eq 1) -and ($review[0].prevent_self_review -eq $false) -and (@($review[0].reviewers).Count -eq 1) -and ($review[0].reviewers[0].reviewer.login -eq 'utkarshq')) 'utkarshq is not the only required reviewer'
-   Assert-That (@($environment.protection_rules | Where-Object { $_.type -eq 'branch_policy' }).Count -eq 1) 'the branch_policy rule is missing'
+   $review = @($environment.protection_rules | Where-Object { $_.type -ceq 'required_reviewers' })
+   Assert-That (($review.Count -eq 1) -and ($review[0].prevent_self_review -eq $false) -and (@($review[0].reviewers).Count -eq 1) -and ($review[0].reviewers[0].reviewer.login -ceq 'utkarshq')) 'utkarshq is not the only required reviewer'
+   Assert-That (@($environment.protection_rules | Where-Object { $_.type -ceq 'branch_policy' }).Count -eq 1) 'the branch_policy rule is missing'
    $policies = Get-Json "$repo/environments/release/deployment-branch-policies"
-   Assert-That (($policies.total_count -eq 1) -and ($policies.branch_policies[0].name -eq 'v*') -and ($policies.branch_policies[0].type -eq 'tag')) 'the only deployment policy is not the tag pattern v*'
+   Assert-That (($policies.total_count -eq 1) -and (@($policies.branch_policies).Count -eq 1) -and ($policies.branch_policies[0].name -ceq 'v*') -and ($policies.branch_policies[0].type -ceq 'tag')) 'the only deployment policy is not the tag pattern v*'
    $names = (@((Get-Json "$repo/environments/release/secrets").secrets.name) | Sort-Object) -join ','
-   Assert-That ($names -eq 'RELEASE_KEYSTORE_B64,RELEASE_KEYSTORE_PASSWORD') "the environment secrets are: $names"
+   Assert-That ($names -ceq 'RELEASE_KEYSTORE_B64,RELEASE_KEYSTORE_PASSWORD') "the environment secrets are: $names"
    Assert-That ((Get-Json "$repo/actions/secrets").total_count -eq 0) 'a repository-level secret exists'
    $expected = @{
      'app' = @{ target = 'branch'; ref = 'refs/heads/app'; rules = 'deletion,non_fast_forward,pull_request,required_status_checks' }
@@ -258,8 +264,13 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
        $status = @(Get-Rule $ruleset 'required_status_checks')
        Assert-That (($status.Count -eq 1) -and ($status[0].parameters.do_not_enforce_on_create -eq $false)) 'app does not enforce its status checks on create'
        $checks = @($status[0].parameters.required_status_checks)
-       Assert-That ((($checks | ForEach-Object { $_.context } | Sort-Object) -join ',') -ceq 'apk,checks') 'app requires other status checks than checks and apk'
-       Assert-That (@($checks | Where-Object { $_.integration_id -ne 15368 }).Count -eq 0) 'a required status check does not come from integration 15368'
+       
+Assert-That ($checks.Count -eq 2) "app requires $($checks.Count) status checks, not 2"
+       
+foreach ($context in 'checks', 'apk') {
+         $found = @($checks | Where-Object { $_.context -ceq $context })
+         Assert-That (($found.Count -eq 1) -and ($found[0].integration_id -eq 15368)) "app does not require $context exactly once from integration 15368"
+       }
      }
      if ($name -ceq 'release-tags') {
        $update = @(Get-Rule $ruleset 'update')
@@ -327,8 +338,8 @@ The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release
    $raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
    $rows = $raw | ConvertFrom-Json
-   $runs = @($rows | Where-Object { $_.headBranch -eq 'v<versionName>' -and $_.headSha -eq $sha })
-   if (($local -ne $sha) -or ($remote -ne $sha) -or ($runs.Count -ne 1)) { throw "The local tag ($local), the remote tag ($remote), and the run's commit must equal $sha, with one matching run (found $($runs.Count))" }
+   $runs = @($rows | Where-Object { $_.headBranch -ceq 'v<versionName>' -and $_.headSha -ceq $sha })
+   if (($local -cne $sha) -or ($remote -cne $sha) -or ($runs.Count -ne 1)) { throw "The local tag ($local), the remote tag ($remote), and the run's commit must equal $sha, with one matching run (found $($runs.Count))" }
    $run = $runs[0].databaseId
    if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
    "https://github.com/utkarshq/phoneagent/actions/runs/$run"
@@ -412,7 +423,7 @@ try {
 
 The table below shows the state once the owner has created the backup, proven it with the drill, and deleted the working copy. Until then, the working copy on the build PC remains as well ([Retire the working copy](#retire-the-working-copy)).
 
-The release key exists in two places:
+Then the release key exists in two places:
 
 | Copy | Where | The owner can restore from it |
 |---|---|---|
@@ -439,21 +450,26 @@ $key = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "phoneagent-drill
 Then:
 
 1. Save the keystore from the backup as `phoneagent-release.p12` into the folder in `$key`.
-2. With JDK 17 in `JAVA_HOME`, run the script from the checkout by its absolute path, and type the password from the backup when asked. The block removes the keystore copy and the checkout whatever the result, and a failure still throws afterwards; a wrapper must not catch it and go on:
+2. With JDK 17 in `JAVA_HOME`, run the script from the checkout by its absolute path, and type the password from the backup when asked. The block tries to remove the keystore copy and the checkout whatever the result. A drill failure still throws unchanged afterwards, and after a passing drill, a failed cleanup throws; a wrapper must not catch either and go on:
 
    ```powershell
+   $cleanup = @()
    try {
      powershell -NoProfile -File (Join-Path $work 'fork/scripts/key-restore-check.ps1') -Keystore (Join-Path $key.FullName 'phoneagent-release.p12') -ExpectedSha256 <fingerprint from .github/README.md>
      if ($LASTEXITCODE -ne 0) { throw "The drill failed with exit code $LASTEXITCODE" }
    } finally {
      Remove-Item -LiteralPath $key.FullName -Recurse -Force -ErrorAction SilentlyContinue
+     if (Test-Path -LiteralPath $key.FullName) { $cleanup += "the keystore copy is still in $($key.FullName); delete it by hand" }
      Pop-Location
      git worktree remove --force $work
+     if ($LASTEXITCODE -ne 0) { $cleanup += "git worktree remove failed for $work" }
+     foreach ($problem in $cleanup) { Write-Warning "Cleanup: $problem" }
    }
+   if ($cleanup.Count -gt 0) { throw 'The drill passed, but its cleanup failed: fix that before you retire the working copy' }
    ```
 
-   Without `-ExpectedSha256`, the script compares with `RELEASE_CERT_SHA256`, which needs `gh` signed in with a credential that can read the repository's variables; with the fingerprint from `.github/README.md` it works without `gh`. Note which of the two you used. A new Windows installation blocks `-File` scripts until its execution policy allows them. To allow this one run and nothing else, add `-ExecutionPolicy Bypass` after `-NoProfile`.
-3. Expected: `Key backup check passed.` and exit code `0`. The script compared the certificate with the expected fingerprint, then signed and verified a throwaway JAR, which proves that the private key works. It verifies the JAR without `-strict`, because the certificate is self-signed. Any other result, an error, or a run on another file than the saved keystore proves nothing. A failed drill never retires the working copy and never touches the password manager entry: fix the cause, then start again from the first block.
+   Without `-ExpectedSha256`, the script compares with `RELEASE_CERT_SHA256`, which needs `gh` signed in with a credential that can read the repository's variables ([Tag](#tag) step 4); with the fingerprint from `.github/README.md` it works without `gh`. Note which of the two you used. A new Windows installation blocks `-File` scripts until its execution policy allows them. To allow this one run and nothing else, add `-ExecutionPolicy Bypass` after `-NoProfile`.
+3. Expected: `Key backup check passed.` and exit code `0`. The script compared the certificate with the expected fingerprint, then signed and verified a throwaway JAR, which proves that the private key works. It verifies the JAR without `-strict`, because the certificate is self-signed. Any other result, an error, or a run on another file than the saved keystore proves nothing. After a cleanup warning, check with `Test-Path` that the keystore copy is gone before anything else happens. A failed drill never retires the working copy and never touches the password manager entry: fix the cause, then start again from the first block.
 
 If every copy is lost, there is no recovery: Android installs updates only when they are signed with the same key. A new key needs a new `RELEASE_CERT_SHA256`, new environment secrets, and a new fingerprint in `.github/README.md`, and every user must uninstall PhoneAgent, which deletes its data, before installing a build signed with it. The release guard requires the same certificate in every release, so a new key also needs a pull request that changes that rule.
 
