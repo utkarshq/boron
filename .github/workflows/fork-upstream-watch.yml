@@ -63,8 +63,8 @@ jobs:
             if [[ "$candidate" =~ ^[0-9A-Za-z.+-]{1,40}$ ]]; then version_name=$candidate; fi
           fi
           if [[ "$gradle" =~ $code_pattern ]]; then version_code=${BASH_REMATCH[1]}; fi
-          workflows=$(jq -r '.files[]? | select((.filename | startswith(".github/workflows/")) and (.filename | test("^[A-Za-z0-9._/-]+$"))) | "- \(.status): `\(.filename)`"' "$compare")
-          omitted=$(jq '[.files[]? | select((.filename | startswith(".github/workflows/")) and (.filename | test("^[A-Za-z0-9._/-]+$") | not))] | length' "$compare")
+          workflows=$(jq -r '.files[]? | select((.filename | startswith(".github/workflows/")) and (.filename | test("^[A-Za-z0-9._/-]+\\z"))) | "- \(.status): `\(.filename)`"' "$compare")
+          omitted=$(jq '[.files[]? | select((.filename | startswith(".github/workflows/")) and (.filename | test("^[A-Za-z0-9._/-]+\\z") | not))] | length' "$compare")
           files=$(jq '.files | length' "$compare")
 
           body="$RUNNER_TEMP/issue.md"
@@ -76,7 +76,9 @@ jobs:
             echo
             echo "Incoming workflow changes:"
             echo
-            echo "${workflows:-None.}"
+            if [[ -n "$workflows" ]] || (( omitted == 0 )); then
+              echo "${workflows:-None.}"
+            fi
             if (( omitted > 0 )); then
               echo "- $omitted more workflow file(s) have names with other characters; check them locally."
             fi

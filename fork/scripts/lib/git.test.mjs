@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {test} from 'node:test';
@@ -14,14 +15,21 @@ test('git returns null with allowFailure only when git exited with an error', ()
 
 test("git runs in the given cwd and puts git's stderr in the error", () => {
   const cwd = mkdtempSync(join(tmpdir(), 'phoneagent-git-'));
+  const gitVariables = Object.entries(process.env).filter(([name]) => name.toUpperCase().startsWith('GIT_'));
+  for (const [name] of gitVariables) delete process.env[name];
   try {
+    const status = spawnSync('git', ['status'], {cwd, encoding: 'utf8'});
+    assert.notEqual(status.status, 0);
     assert.throws(() => git(['status'], {cwd}), error => {
-      assert.match(error.message, /^git status failed: fatal: not a git repository/);
+      assert.equal(error.message, `git status failed: ${status.stderr.trim()}`);
       assert.doesNotMatch(error.message, /Command failed/);
       return true;
     });
     assert.equal(git(['status'], {cwd, allowFailure: true}), null);
+    git(['init', '-q'], {cwd});
+    assert.equal(realpathSync.native(git(['rev-parse', '--show-toplevel'], {cwd}).trim()), realpathSync.native(cwd));
   } finally {
+    for (const [name, value] of gitVariables) process.env[name] = value;
     rmSync(cwd, {recursive: true, force: true});
   }
 });
