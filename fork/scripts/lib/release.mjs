@@ -4,7 +4,7 @@ import {computeVersion, parseVersionProperties} from './version.mjs';
 const CERT_SHA256 = /^[0-9a-f]{64}$/;
 
 export function readmeFingerprint(markdown) {
-  const values = new Set([...markdown.matchAll(/(?<!`)`([0-9a-f]{64})`(?!`)/gi)].map(match => match[1].toLowerCase()));
+  const values = new Set([...markdown.matchAll(/(?<!`)(`+) ?([0-9a-f]{64}) ?\1(?!`)/gi)].map(match => match[2].toLowerCase()));
   if (values.size === 0) throw new Error('.github/README.md publishes no certificate fingerprint');
   if (values.size > 1) throw new Error('.github/README.md publishes more than one certificate fingerprint');
   return [...values][0];
@@ -29,11 +29,23 @@ export function isFirstParent(cwd, commit, appRef) {
 
 export function publishedReleaseFacts(cwd, tags) {
   return tags.map(tag => {
-    const ref = `refs/tags/${tag}`;
-    const version = computeVersion(parseVersionProperties(git(['show', `${ref}:fork/version.properties`], {cwd})));
-    const fingerprint = readmeFingerprint(git(['show', `${ref}:.github/README.md`], {cwd}));
-    return {tag, versionCode: version.versionCode, fingerprint};
+    try {
+      const ref = `refs/tags/${tag}`;
+      const version = computeVersion(parseVersionProperties(git(['show', `${ref}:fork/version.properties`], {cwd})));
+      const fingerprint = readmeFingerprint(git(['show', `${ref}:.github/README.md`], {cwd}));
+      return {tag, versionCode: version.versionCode, fingerprint};
+    } catch (error) {
+      throw new Error(`At the published release ${tag}: ${error.message}`);
+    }
   });
+}
+
+export function normalizeCertificateSha256(value) {
+  const normalized = value.replace(/:/g, '').toLowerCase();
+  if (!CERT_SHA256.test(normalized)) {
+    throw new Error('RELEASE_CERT_SHA256 must be 64 hex characters after removing colons');
+  }
+  return normalized;
 }
 
 export function validateDisplayName(name) {
@@ -49,13 +61,14 @@ export function extractChangelogSection(markdown, versionName) {
   let fence = null;
   const headings = [];
   for (const [index, raw] of lines.entries()) {
+    if (!/^ {0,3}[^ \t]/.test(raw)) continue;
     const line = raw.trim();
     const marker = line.match(/^(`{3,}|~{3,})(.*)$/);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === '') fence = null;
       continue;
     }
-    if (marker) {
+    if (marker && (marker[1][0] !== '`' || !marker[2].includes('`'))) {
       fence = marker[1];
       continue;
     }
