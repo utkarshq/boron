@@ -29,7 +29,7 @@ $env:HUSKY = '0'
 $env:RNLLAMA_SKIP_POSTINSTALL = '1'
 ```
 
-- `FORK_TEST_BASH` tells the fork tests which Bash to run the APK scripts with. Without it, those tests are skipped and `node fork/scripts/test.mjs` reports skipped tests.
+- `FORK_TEST_BASH` tells the fork tests which Bash to use for the APK scripts, the release job's signing step, and the upstream watch's script. Without it, those tests are skipped, and `node fork/scripts/test.mjs` reports them as skipped.
 - `SHELLOPTS=igncr` lets Git Bash run upstream's `scripts/postinstall.sh` when Git checked it out with CRLF line endings.
 - `HUSKY=0` skips upstream's Git hooks.
 - `RNLLAMA_SKIP_POSTINSTALL=1` stops `llama.rn` from downloading prebuilt libraries. Fork builds compile them from source, with the Loyal patch.
