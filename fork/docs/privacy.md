@@ -44,7 +44,7 @@ PhoneAgent keeps PocketPal AI's backup settings. When backup is on for your devi
 - Android 9 to 11: Android backs up only the app's settings, its databases, and two small app-state files, and only when it can encrypt the backup with your screen lock.
 - Android 8.0 and 8.1: Android does not back up PhoneAgent's data.
 
-The app keeps a record of each model download in a database, and a record can keep your Hugging Face token when you downloaded with one. Clearing the token in the app does not clear existing records. Unlike the model files, that database is not excluded from backup, so a backup may contain the token. Clearing PhoneAgent's storage in Android's settings, or uninstalling, removes the download records on the phone, but not a backup that was made earlier. That backup keeps the token until you delete it in your Google account's backup settings.
+The app keeps a record of each model download in a database, and a record can keep your Hugging Face token when you downloaded with one. Clearing the token in the app does not clear existing records. Unlike the model files, that database is not excluded from backup, so a backup may contain the token. Clearing PhoneAgent's storage in Android's settings, or uninstalling, removes the download records on the phone, but not a backup that was made earlier. If an earlier backup contains the token, delete that backup in your Google account's backup settings to remove that copy.
 
 The backup is stored in your Google account under Google's terms; PhoneAgent's maintainer cannot read it.
 

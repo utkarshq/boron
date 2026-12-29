@@ -298,20 +298,38 @@ test('drive paths, absolute paths, and file: targets fail', () => {
   }
 });
 
-// Creates a link. Only a Windows privilege error is expected, and only on Windows: it returns
-// false then, and every other error is thrown.
-function tryLink(target, path, type) {
+// Creates a link. Only a file symbolic link on Windows may fail for lack of the privilege
+// (EPERM or EACCES); it returns false then. Every other error, and every error for a junction
+// or any other type, is thrown, so a junction fixture can never be skipped.
+function tryLink(target, path, type, {create = symlinkSync, platform = process.platform} = {}) {
   try {
-    symlinkSync(target, path, type);
+    create(target, path, type);
     return true;
   } catch (error) {
-    if (process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES')) {
+    if (type === 'file' && platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES')) {
       return false;
     }
     throw error;
   }
 }
 
+test('only a Windows file symbolic link may be skipped for a missing privilege', () => {
+  const denied = code => () => {
+    throw Object.assign(new Error(code), {code});
+  };
+  const options = (code, platform = 'win32') => ({create: denied(code), platform});
+  // A file link on Windows without the privilege is skipped.
+  assert.equal(tryLink('a', 'b', 'file', options('EPERM')), false);
+  assert.equal(tryLink('a', 'b', 'file', options('EACCES')), false);
+  // A junction or any other type never is, no other error is, and no other platform is.
+  for (const type of ['junction', 'dir']) {
+    assert.throws(() => tryLink('a', 'b', type, options('EPERM')), /EPERM/);
+    assert.throws(() => tryLink('a', 'b', type, options('EACCES')), /EACCES/);
+  }
+  assert.throws(() => tryLink('a', 'b', 'file', options('ENOENT')), /ENOENT/);
+  assert.throws(() => tryLink('a', 'b', 'file', options('EPERM', 'linux')), /EPERM/);
+  assert.equal(tryLink('a', 'b', 'file', {create: () => undefined, platform: 'win32'}), true);
+});
 // A scratch repository with one document, script, Gradle file, and workflow, beside a folder
 // outside it that holds a document and a script.
 function scratchTree(t) {
@@ -338,10 +356,7 @@ function scratchTree(t) {
 test('a symbolic link or junction that leaves the repository fails', t => {
   const {root, outside} = scratchTree(t);
   mkdirSync(join(root, 'docs'), {recursive: true});
-  if (!tryLink(outside, join(root, 'docs', 'link'), 'junction')) {
-    t.skip('cannot create a directory junction without the Windows privilege');
-    return;
-  }
+  tryLink(outside, join(root, 'docs', 'link'), 'junction');
   const broken = check(join(root, 'docs', 'page.md'), '[a](link/secret.md) [b](local.md)', {root});
   assert.equal(broken.length, 1, broken.join('\n'));
   assert.match(broken[0], /link\/secret\.md resolves outside the repository/);
@@ -360,10 +375,7 @@ test('a document that is a symbolic link to a file outside the repository fails'
 
 test('the document walker fails on a directory link that leaves the repository', t => {
   const {root, outside} = scratchTree(t);
-  if (!tryLink(outside, join(root, 'fork', 'docs', 'leak'), 'junction')) {
-    t.skip('cannot create a directory junction without the Windows privilege');
-    return;
-  }
+  tryLink(outside, join(root, 'fork', 'docs', 'leak'), 'junction');
   assert.throws(() => markdownFiles(join(root, 'fork'), root), /fork[\\/]docs[\\/]leak resolves outside the repository/);
 });
 
@@ -378,10 +390,7 @@ test('the script, Gradle, and workflow scanner fails on a link that leaves the r
     if (directory.length === 2) {
       rmSync(link, {recursive: true, force: true});
     }
-    if (!tryLink(outside, link, 'junction')) {
-      t.skip('cannot create a directory junction without the Windows privilege');
-      return;
-    }
+    tryLink(outside, link, 'junction');
     assert.throws(() => printedAnchors(root), new RegExp(`${directory.join('[\\\\/]').replace(/\./g, '\\.')} resolves outside the repository`), name);
   }
 });
