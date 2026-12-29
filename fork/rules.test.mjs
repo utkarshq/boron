@@ -33,8 +33,10 @@ function lineOf(text, index) {
 }
 
 // Runs `git check-ignore -v` in a scratch repository that holds only the given
-// `fork/.gitignore`, and reads no user or system Git configuration and no
-// global ignore file. It creates none of the probed files.
+// `fork/.gitignore`, and reads no user or system Git configuration, no global
+// ignore file, and no inherited `GIT_*` variable (an exported `GIT_DIR`, for
+// example inside a Git hook, would send Git to the real repository). It
+// creates none of the probed files.
 function probe(ignoreText, files) {
   const root = mkdtempSync(join(tmpdir(), 'rules-gitignore-'));
   try {
@@ -42,8 +44,13 @@ function probe(ignoreText, files) {
     writeFileSync(join(root, 'fork', '.gitignore'), ignoreText);
     const emptyConfig = join(root, 'empty-gitconfig');
     writeFileSync(emptyConfig, '');
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !name.toUpperCase().startsWith('GIT_'),
+      ),
+    );
     const env = {
-      ...process.env,
+      ...inherited,
       GIT_CONFIG_GLOBAL: emptyConfig,
       GIT_CONFIG_NOSYSTEM: '1',
       HOME: root,
