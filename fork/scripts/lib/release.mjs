@@ -1,9 +1,67 @@
+import {git} from './git.mjs';
+import {computeVersion, parseVersionProperties} from './version.mjs';
+
 const CERT_SHA256 = /^[0-9a-f]{64}$/;
+
+export function readmeFingerprint(markdown) {
+  const values = new Set([...markdown.matchAll(/(?<!`)`([0-9a-f]{64})`(?!`)/gi)].map(match => match[1].toLowerCase()));
+  if (values.size === 0) throw new Error('.github/README.md publishes no certificate fingerprint');
+  if (values.size > 1) throw new Error('.github/README.md publishes more than one certificate fingerprint');
+  return [...values][0];
+}
+
+export function checkCertificateContinuity({current, certSha256, published}) {
+  const failures = [];
+  if (certSha256 !== undefined && certSha256 !== current) {
+    failures.push(`RELEASE_CERT_SHA256 (${certSha256}) differs from the fingerprint in .github/README.md (${current})`);
+  }
+  for (const {tag, fingerprint} of published) {
+    if (fingerprint !== current) {
+      failures.push(`The fingerprint in .github/README.md (${current}) differs from ${fingerprint} at the published release ${tag}`);
+    }
+  }
+  return failures;
+}
+
+export function isFirstParent(cwd, commit, appRef) {
+  return git(['rev-list', '--first-parent', appRef], {cwd}).split('\n').includes(commit);
+}
+
+export function publishedReleaseFacts(cwd, tags) {
+  return tags.map(tag => {
+    const ref = `refs/tags/${tag}`;
+    const version = computeVersion(parseVersionProperties(git(['show', `${ref}:fork/version.properties`], {cwd})));
+    const fingerprint = readmeFingerprint(git(['show', `${ref}:.github/README.md`], {cwd}));
+    return {tag, versionCode: version.versionCode, fingerprint};
+  });
+}
+
+export function validateDisplayName(name) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9 ._:/-]+$/.test(name)) {
+    throw new Error('fork/brand/brand.json: displayName must use only letters, digits, spaces, and . _ : / -');
+  }
+  return name;
+}
 
 export function extractChangelogSection(markdown, versionName) {
   const lines = markdown.split(/\r?\n/);
   const heading = `## ${versionName}`;
-  const starts = lines.flatMap((line, index) => (line.trim() === heading ? [index] : []));
+  let fence = null;
+  const headings = [];
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trim();
+    const marker = line.match(/^(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === '') fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      continue;
+    }
+    if (/^#{1,2} /.test(line)) headings.push({index, line});
+  }
+  const starts = headings.filter(item => item.line === heading).map(item => item.index);
   if (starts.length === 0) {
     throw new Error(`fork/CHANGELOG.md has no "${heading}" section`);
   }
@@ -11,7 +69,7 @@ export function extractChangelogSection(markdown, versionName) {
     throw new Error(`fork/CHANGELOG.md has ${starts.length} "${heading}" sections; merge them into one`);
   }
   const start = starts[0];
-  const next = lines.findIndex((line, index) => index > start && /^#{1,2} /.test(line));
+  const next = headings.find(item => item.index > start)?.index ?? -1;
   const section = lines
     .slice(start + 1, next === -1 ? lines.length : next)
     .join('\n')
