@@ -121,6 +121,40 @@ test('the real code overlay replaces the App Info heading and links', () => {
   assert.ok(result.includes(`'${realBrand.termsUrl}'`));
 });
 
+test('the real code overlay applies to every file in code.json', () => {
+  const realBrand = loadBrand(forkDir);
+  const code = readJson(join(forkDir, 'brand', 'code.json'));
+  const files = [...new Set(code.replace.map(entry => entry.file))];
+  assert.ok(files.length >= 4, 'code.json replaces text in several files');
+  for (const file of files) {
+    const source = readFileSync(join(repoRoot, file), 'utf8');
+    const result = applyCodeOverlay(file, source, code, realBrand);
+    assert.notEqual(result, source, file);
+    for (const entry of code.replace.filter(item => item.file === file)) {
+      assert.ok(!result.includes(entry.from), `${file} still holds ${entry.from}`);
+      assert.ok(result.includes(render(entry.to, realBrand)), `${file} lacks the text for ${entry.from}`);
+    }
+  }
+});
+
+test('the search disclosure says where keys are stored and what Clear Key and Revoke do', () => {
+  const realBrand = loadBrand(forkDir);
+  const name = realBrand.displayName;
+  const key = 'settings.internetSearch.description';
+  const files = buildOverlayFiles(repoRoot);
+  const en = getPath(JSON.parse(files.get('src/locales/en.json')), key);
+  assert.equal(
+    en,
+    'Let Pals search the web with their own tools. Bring your own API key. ' +
+      `${name} stores each key on this device and sends it only to the provider it belongs to. ` +
+      `The maintainer of ${name} never receives your keys or queries. ` +
+      'Clear Key removes a stored key; Revoke only turns search off.',
+  );
+  assert.ok(!/never holds your keys/i.test(en));
+  const de = JSON.parse(files.get('src/locales/de.json'));
+  assert.equal(getPath(de, key), undefined);
+});
+
 test('buildOverlayFiles overlays every locale and the notices', () => {
   const realBrand = loadBrand(forkDir);
   const files = buildOverlayFiles(repoRoot);

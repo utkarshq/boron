@@ -1,8 +1,5 @@
 {
   "rename": {
-    "settings.internetSearch.description": {
-      "en": "Let Pals search the web with their own tools. Bring your own API key \u2014 PocketPal never holds your keys or routes your queries."
-    },
     "settings.internetSearch.consentDescription": {
       "en": "When a Pal searches the web, your query is sent to the selected provider over the internet. When a Pal reads a page, the URL and page content may instead be sent to a default reader service (r.jina.ai) if the selected provider has no native reader. Keys and queries are never sent to PocketPal."
     },
@@ -53,6 +50,10 @@
     }
   },
   "rewrite": {
+    "settings.internetSearch.description": {
+      "en": "Let Pals search the web with their own tools. Bring your own API key \u2014 PocketPal never holds your keys or routes your queries.",
+      "text": "Let Pals search the web with their own tools. Bring your own API key. {{displayName}} stores each key on this device and sends it only to the provider it belongs to. The maintainer of {{displayName}} never receives your keys or queries. Clear Key removes a stored key; Revoke only turns search off."
+    },
     "about.supportProjectDescription": {
       "en": "If you enjoy using PocketPal AI, please consider supporting the project by:",
       "text": "{{displayName}} is an unofficial fork of PocketPal AI by a-ghorbani, used under the MIT license. If you enjoy it, please consider supporting the original project by:"
