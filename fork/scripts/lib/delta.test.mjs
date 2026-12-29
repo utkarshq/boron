@@ -51,6 +51,44 @@ test('parseDelta rejects a missing section and duplicate rows', () => {
   assert.throws(() => parseDelta(DELTA.replace('| `metro.config.js`', '| `AGENTS.md`')), /twice/);
 });
 
+test('parseDelta ignores rows inside fenced code and HTML comments', () => {
+  const markdown = [
+    '## Hooks in upstream files',
+    '| `real.js` | real |',
+    '```md',
+    '## Disabled upstream workflows',
+    '| `fake-fenced.yml` | fake |',
+    '```',
+    '~~~~',
+    '| `fake-tilde.js` | fake |',
+    '~~~',
+    '| `still-fenced.js` | fake |',
+    '~~~~',
+    '<!--',
+    '## Disabled upstream workflows',
+    '| `fake-comment.yml` | fake |',
+    '-->',
+    '| `inline.js` | <!-- hidden -->',
+    '| `real2.js` | real |',
+    '## Disabled upstream workflows',
+    '| `.github/workflows/ci.yml` | real |',
+  ].join('\n');
+  assert.deepEqual(parseDelta(markdown), {
+    hooks: ['real.js', 'real2.js'],
+    disabledWorkflows: ['.github/workflows/ci.yml'],
+  });
+  assert.throws(() => parseDelta('## Hooks in upstream files\n\x60\x60\x60\n## Disabled upstream workflows\n\x60\x60\x60'), /missing/);
+});
+
+test('checkDelta rejects a fork-owned workflow listed as disabled', () => {
+  const path = '.github/workflows/fork-checks.yml';
+  for (const workflowFiles of [[], [path]]) {
+    assert.deepEqual(checkDelta({changedPaths: [], workflowFiles, delta: {hooks: [], disabledWorkflows: [path]}}), [
+      `${path} is fork-owned and must not be listed as a disabled workflow`,
+    ]);
+  }
+});
+
 test('checkDelta passes when hooks and workflows match', () => {
   assert.deepEqual(checkDelta({...base, delta: parseDelta(DELTA)}), []);
 });

@@ -1,12 +1,13 @@
 import {execFileSync} from 'node:child_process';
 import {appendFileSync, writeFileSync} from 'node:fs';
 import {git} from './lib/git.mjs';
-import {checkReleaseRules, extractChangelogSection, releaseNotes} from './lib/release.mjs';
+import {checkReleaseRules, extractChangelogSection, releaseNotes, readmeFingerprint, checkCertificateContinuity, isFirstParent, publishedReleaseFacts, validateDisplayName} from './lib/release.mjs';
+import {repoRoot} from './lib/paths.mjs';
 import {computeVersion, parseVersionProperties} from './lib/version.mjs';
 
 const USAGE =
   'usage: node fork/scripts/check-release.mjs --tag <tag> [--commit <ref>] [--app-ref <ref>] [--repo <owner/name>] ' +
-  '[--cert-sha256 <hex> --notes-out <file>] [--github-output]';
+  '[--cert-sha256 <hex>] [--notes-out <file>] [--github-output]';
 const VALUE_FLAGS = {
   '--tag': 'tag',
   '--commit': 'commit',
@@ -17,12 +18,17 @@ const VALUE_FLAGS = {
 };
 
 function parseArgs(argv) {
-  const options = {commit: 'HEAD', appRef: 'origin/app', repo: 'utkarshq/phoneagent', githubOutput: false};
+  const options = {commit: 'HEAD', appRef: 'refs/remotes/origin/app', repo: 'utkarshq/phoneagent', githubOutput: false};
+  const seen = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
+    if (flag === '--github-output' || Object.hasOwn(VALUE_FLAGS, flag)) {
+      if (seen.has(flag)) throw new Error(`${flag} was given more than once`);
+      seen.add(flag);
+    }
     if (flag === '--github-output') {
       options.githubOutput = true;
-    } else if (VALUE_FLAGS[flag] && index + 1 < argv.length && !argv[index + 1].startsWith('--')) {
+    } else if (Object.hasOwn(VALUE_FLAGS, flag) && index + 1 < argv.length && !argv[index + 1].startsWith('--')) {
       options[VALUE_FLAGS[flag]] = argv[index + 1];
       index += 1;
     } else {
@@ -32,7 +38,13 @@ function parseArgs(argv) {
   if (!options.tag) {
     throw new Error('--tag is required');
   }
-  if (options.notesOut && options.certSha256 === undefined) {
+  if (!options.appRef.startsWith('refs/')) {
+    throw new Error('--app-ref must be a full ref name that starts with refs/');
+  }
+  if (options.commit !== 'HEAD' && !options.commit.startsWith('refs/') && !/^[0-9a-f]{40}$/i.test(options.commit)) {
+    throw new Error('--commit must be HEAD, a full ref name that starts with refs/, or a 40-character commit ID');
+  }
+  if (options.notesOut !== undefined && options.certSha256 === undefined) {
     throw new Error('--notes-out needs --cert-sha256');
   }
   if (options.githubOutput && !process.env.GITHUB_OUTPUT) {
@@ -49,21 +61,28 @@ try {
   process.exit(2);
 }
 
+function main(options) {
 const failures = [];
 const commit = git(['rev-parse', '--verify', `${options.commit}^{commit}`]).trim();
 const versionAt = ref => computeVersion(parseVersionProperties(git(['show', `${ref}:fork/version.properties`])));
 const version = versionAt(commit);
-const displayName = JSON.parse(git(['show', `${commit}:fork/brand/brand.json`])).displayName;
+const displayName = validateDisplayName(JSON.parse(git(['show', `${commit}:fork/brand/brand.json`])).displayName);
+const current = readmeFingerprint(git(['show', `${commit}:.github/README.md`]));
+let certSha256;
+if (options.certSha256 !== undefined) {
+  certSha256 = options.certSha256.replace(/:/g, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(certSha256)) throw new Error('RELEASE_CERT_SHA256 must be 64 hex characters after removing colons');
+}
 
 const tagged = git(['rev-parse', '--verify', '--quiet', `refs/tags/${options.tag}^{commit}`], {allowFailure: true});
 if (tagged !== null && tagged.trim() !== commit) {
   failures.push(`The tag ${options.tag} already exists and points at ${tagged.trim()}, not at ${commit}`);
 }
-const onFirstParent = git(['rev-list', '--first-parent', options.appRef]).split('\n').includes(commit);
+const onFirstParent = isFirstParent(repoRoot, commit, options.appRef);
 
-const published = [];
+let tags;
 try {
-  const tags = execFileSync(
+  tags = execFileSync(
     'gh',
     ['api', '--paginate', `repos/${options.repo}/releases?per_page=100`, '--jq', '.[] | select(.draft | not) | .tag_name'],
     {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
@@ -71,17 +90,12 @@ try {
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean);
-  for (const tagName of tags.filter(name => name !== options.tag)) {
-    try {
-      published.push({tag: tagName, versionCode: versionAt(`refs/tags/${tagName}`).versionCode});
-    } catch (error) {
-      failures.push(`Cannot read fork/version.properties at the published release ${tagName}: ${error.message}`);
-    }
-  }
 } catch (error) {
-  failures.push(`Cannot list the published releases with gh: ${error.message}`);
+  throw new Error(`Cannot list the published releases with gh: ${error.message}`);
 }
+const published = publishedReleaseFacts(repoRoot, tags.filter(name => name !== options.tag));
 failures.push(...checkReleaseRules({tag: options.tag, version, onFirstParent, published}));
+failures.push(...checkCertificateContinuity({current, certSha256, published}));
 
 let section = '';
 try {
@@ -90,10 +104,8 @@ try {
   failures.push(error.message);
 }
 let notes = null;
-let certSha256 = '';
-if (options.notesOut) {
+if (options.notesOut !== undefined) {
   try {
-    certSha256 = options.certSha256.replace(/:/g, '').toLowerCase();
     notes = releaseNotes({section, version, certSha256, displayName});
   } catch (error) {
     failures.push(`${error.message} (RELEASE_CERT_SHA256)`);
@@ -106,7 +118,7 @@ console.log(
 );
 if (failures.length > 0) {
   for (const failure of failures) {
-    console.error(`::error::${failure}`);
+    console.error(`::error::${String(failure).replace(/[\r\n]+/g, ' ')}`);
   }
   console.error('Release procedure: fork/docs/maintaining.md#release');
   process.exit(1);
@@ -122,3 +134,10 @@ if (options.githubOutput) {
   );
 }
 console.log('Release guard passed.');
+}
+try {
+  main(options);
+} catch (error) {
+  console.error(`::error::${String(error.message).replace(/[\r\n]+/g, ' ')}`);
+  process.exitCode = 1;
+}

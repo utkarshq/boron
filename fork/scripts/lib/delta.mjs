@@ -13,7 +13,41 @@ export function parseDelta(markdown) {
   const result = {hooks: [], disabledWorkflows: []};
   const seen = new Set();
   let section = null;
+  let fence = null;
+  let inComment = false;
   for (const line of markdown.split(/\r?\n/)) {
+    if (fence) {
+      const closing = /^ {0,3}([\x60~]+)\s*$/.exec(line);
+      if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length &&
+          [...closing[1]].every(char => char === fence[0])) {
+        fence = null;
+      }
+      continue;
+    }
+    if (!inComment) {
+      const opening = /^ {0,3}([\x60]{3,}|~{3,})/.exec(line);
+      if (opening) {
+        fence = opening[1];
+        continue;
+      }
+    }
+    let commentLine = inComment;
+    let position = 0;
+    while (position < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', position);
+        if (end < 0) break;
+        inComment = false;
+        position = end + 3;
+      } else {
+        const start = line.indexOf('<!--', position);
+        if (start < 0) break;
+        commentLine = true;
+        inComment = true;
+        position = start + 4;
+      }
+    }
+    if (commentLine) continue;
     if (line.startsWith('## ')) {
       section = SECTIONS.get(line.trim()) ?? null;
       if (section) {
@@ -63,7 +97,9 @@ export function checkDelta({changedPaths, workflowFiles, delta}) {
     }
   }
   for (const path of [...disabled].sort()) {
-    if (!workflows.has(path)) {
+    if (isForkOwned(path)) {
+      failures.push(`${path} is fork-owned and must not be listed as a disabled workflow`);
+    } else if (!workflows.has(path)) {
       failures.push(`${path} is listed as a disabled workflow but is not in the tree`);
     }
   }
