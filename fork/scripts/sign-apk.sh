@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Aligns and signs a PhoneAgent release APK. Only the release job in fork-apk.yml signs real
-# releases; fork/docs/maintaining.md shows a local rehearsal with a throwaway key.
+# releases; the apk job also runs this script with a throwaway key.
 # Usage: sign-apk.sh --in UNSIGNED.apk --out SIGNED.apk --keystore KEYSTORE.p12
 # The PKCS#12 keystore holds the key with alias phoneagent. The password comes from
 # RELEASE_KEYSTORE_PASSWORD and never appears on a command line.
@@ -47,5 +47,14 @@ java -jar "$tools/lib/apksigner.jar" sign \
   --ks "$keystore" --ks-type PKCS12 --ks-key-alias phoneagent \
   --ks-pass env:RELEASE_KEYSTORE_PASSWORD --key-pass env:RELEASE_KEYSTORE_PASSWORD \
   --out "$output" "$aligned"
-java -jar "$tools/lib/apksigner.jar" verify "$output"
+if ! java -jar "$tools/lib/apksigner.jar" verify "$output" > "$work/verify.log" 2>&1; then
+  rm -f "$output"
+  cat "$work/verify.log"
+  fail 'apksigner could not verify the signed APK'
+fi
+if ! "$tools/zipalign" -c -P 16 4 "$output" > "$work/align.log" 2>&1; then
+  rm -f "$output"
+  cat "$work/align.log"
+  fail 'zipalign could not verify the signed APK'
+fi
 echo "Signed: $output"
