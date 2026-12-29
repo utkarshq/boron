@@ -17,3 +17,4 @@ Work board for the PhoneAgent fork: one row per work ID. States: `todo`, `in pro
 | PA-FND-011 | Upstream watch, docs, ADRs | Builder: TS, Kotlin, tests | `feature/PA-FND-011-docs` | done | none |
 | PA-FND-012 | Signing key, release environment, first prerelease | Orchestrator | `feature/PA-FND-012-release-key` | in progress | Owner approves the `release` deployment of `v1.25.1-fork.1` |
 | PA-FND-013 | Emulator smoke test, archive, close-out | Orchestrator | | todo | |
+| PA-FND-014 | Emulator smoke test fixes | Builder: Gradle, CI, shell | `feature/PA-FND-014-smoke-fixes` | done | none |
