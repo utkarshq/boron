@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -41,8 +41,9 @@ const en = {
   c: {plus: 'PocketPal Plus'},
 };
 
-function tempRepo(files) {
+function tempRepo(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'phoneagent-overlay-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
   for (const [file, content] of Object.entries(files)) {
     mkdirSync(join(root, file, '..'), {recursive: true});
     writeFileSync(join(root, file), content);
@@ -82,13 +83,13 @@ test('overlayNotices puts fork sections first', () => {
   assert.deepEqual(overlayNotices(['upstream'], ['fork-a', 'fork-b']), ['fork-a', 'fork-b', 'upstream']);
 });
 
-test('loadBrand rejects values that are unsafe in JS string literals', () => {
-  const root = tempRepo({'brand/brand.json': JSON.stringify({...brand, displayName: "Bad'Name"})});
+test('loadBrand rejects values that are unsafe in JS string literals', t => {
+  const root = tempRepo(t, {'brand/brand.json': JSON.stringify({...brand, displayName: "Bad'Name"})});
   assert.throws(() => loadBrand(root), /displayName must use only/);
 });
 
-test('renderNoticeSections renders sorted .md files and expands includes', () => {
-  const root = tempRepo({
+test('renderNoticeSections renders sorted .md files and expands includes', t => {
+  const root = tempRepo(t, {
     'LICENSE': 'MIT text\n',
     'fork/licenses/10-b.md': '# {{displayName}} B\n\n{{include:LICENSE}}\n',
     'fork/licenses/00-a.md': '# A\n',
@@ -97,8 +98,8 @@ test('renderNoticeSections renders sorted .md files and expands includes', () =>
   assert.deepEqual(renderNoticeSections(root, brand), ['# A', '# PhoneAgent B\n\nMIT text']);
 });
 
-test('renderNoticeSections refuses includes outside the repository', () => {
-  const root = tempRepo({'fork/licenses/00-a.md': '{{include:../outside.txt}}'});
+test('renderNoticeSections refuses includes outside the repository', t => {
+  const root = tempRepo(t, {'fork/licenses/00-a.md': '{{include:../outside.txt}}'});
   assert.throws(() => renderNoticeSections(root, brand), /outside the repository/);
 });
 
@@ -151,6 +152,11 @@ test('the search disclosure says where keys are stored and what Clear Key and Re
       'Clear Key removes a stored key; Revoke only turns search off.',
   );
   assert.ok(!/never holds your keys/i.test(en));
+  // es is a registered locale with a real upstream translation of the text; de is not registered.
+  const upstreamEs = getPath(readJson(join(repoRoot, 'src', 'locales', 'es.json')), key);
+  assert.equal(typeof upstreamEs, 'string');
+  assert.ok(upstreamEs.length > 0);
+  assert.equal(getPath(JSON.parse(files.get('src/locales/es.json')), key), undefined);
   const de = JSON.parse(files.get('src/locales/de.json'));
   assert.equal(getPath(de, key), undefined);
 });

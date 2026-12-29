@@ -42,6 +42,8 @@ APKs signed with different keys cannot replace each other, so the smoke test uni
 
 ### Run the smoke test
 
+Before you run it: the APK, not `-Package`, decides which package gets installed. `-Package` (default `io.github.utkarshq.phoneagent`) names the package that the script uninstalls first, and then starts and checks, so it must be the package ID of the APK. The script does not compare the two. It deletes the named package's data on the emulator, so use only an emulator whose apps you can lose.
+
 ```powershell
 powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -Avd PhoneAgentApi36 -OutDir <new folder for this attempt>
 ```
@@ -52,22 +54,28 @@ powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk <signed APK> -A
 - `-Screenshots`: saves App Info in `app-info.png`, the top of the notices in `notices-1.png`, the PocketPal AI (MIT License) heading near the top in `notices-2.png`, and All Apps with the keyboard closed in `launcher.png`.
 - `-ExpectStartupCrash <text>`: a negative control instead of the smoke test, for an APK that must not start. After the device check and a fresh install, the script starts the app once, waits 30 seconds, and saves the app's process ID (`control-pid.txt`) and the crash buffer (`control-crash.txt`). It passes only when the app is no longer running and a crash-buffer line contains the text, then uninstalls the APK. It changes no network setting and cannot be combined with `-CheckServices` or `-Screenshots`.
 
-The script uses an emulator already listening on the port given by `-Port` (default 5554) and never shuts it down. Otherwise it starts the AVD on that port and shuts it down unless you pass `-KeepRunning`. `-Package` (default `io.github.utkarshq.phoneagent`) names the app to install, start, and check. It writes emulator output to `emulator.log` and `emulator-errors.log` without keeping the caller's output open. To go offline it changes only what is not already offline (airplane mode on, Wi-Fi and mobile data off) and restores those settings afterwards. It records the settings in `network-before.txt` and `network-after.txt`; a failed restore fails the run. Failures after the device check save `logcat-failure.txt` and `crash-failure.txt`. It writes logs, screen dumps, and screenshots to `-OutDir` (default: `phoneagent-smoke` in the temp folder). After an interrupted run, restore the settings by hand: use `adb shell cmd connectivity airplane-mode disable` if `airplane_mode_on` was `0`, `adb shell svc wifi enable` if `wifi_on` was `1` or `2`, and `adb shell svc data enable` if `mobile_data` was `1`.
+The script uses an emulator already listening on the port given by `-Port` (default 5554) and never shuts it down. Otherwise it starts the AVD on that port and shuts it down unless you pass `-KeepRunning`. It writes emulator output to `emulator.log` and `emulator-errors.log` without keeping the caller's output open. To go offline it changes only what is not already offline (airplane mode on, Wi-Fi and mobile data off) and restores those settings afterwards. It records the settings in `network-before.txt` and `network-after.txt`; a failed restore fails the run. Failures after the device check save `logcat-failure.txt` and `crash-failure.txt`. It writes logs, screen dumps, and screenshots to `-OutDir` (default: `phoneagent-smoke` in the temp folder). After an interrupted run, restore the settings by hand: use `adb shell cmd connectivity airplane-mode disable` if `airplane_mode_on` was `0`, `adb shell svc wifi enable` if `wifi_on` was `1` or `2`, and `adb shell svc data enable` if `mobile_data` was `1`.
 
 Keep the PC awake during a run. A standby ends the boot wait with a timeout that does not name the cause.
 
 Known limits until PA-FND-016: the script ignores every uninstall failure and allows a replacing install, it accepts any App Check message that starts with "App verification failed.", and the emulator keeps its logs locked for about 20 seconds after a shutdown. Until PA-FND-016 fixes them, apply these three controls:
 
-1. Before a smoke test, with the emulator running, `adb -s emulator-<port> shell pm list packages io.github.utkarshq.phoneagent` must print nothing. If it prints the package, uninstall it by hand and check again. This establishes a fresh install.
+1. Before a smoke test, start the emulator you test on yourself and check that `adb -s emulator-<port> emu avd name` prints that AVD's name on its first line. Then `adb -s emulator-<port> shell pm list packages <package>`, where `<package>` is the value you pass as `-Package` (by default `io.github.utkarshq.phoneagent`), must exit with code 0 and print no line equal to `package:<package>`. If it prints that line, uninstall it with `adb -s emulator-<port> uninstall <package>` and check again. If a command fails or the AVD's name differs, stop: never uninstall from an emulator that you did not start for the test.
 2. With `-CheckServices`, accept the result only if the line `Passed: feedback fails gracefully:` ends with `App verification failed. Feedback submission is only available for official builds from Google Play Store.`
 3. Give every attempt a new `-OutDir`, or wait 30 seconds after a run that shut the emulator down.
+
 ## Install a release on a device
 
 1. Download the APK and `SHA256SUMS.txt` from the release, and check both as `.github/README.md` describes.
 2. Install with `adb install phoneagent-<version>-arm64-v8a.apk`, or open the file on the device.
-3. PhoneAgent installs beside PocketPal AI and the old PocketPal Loyal build (`com.pocketpalai.loyal`); they share no models or chats. Keep the old app until PhoneAgent runs your models. Before you uninstall it, export the chats and Pals that you want to keep, and check that the exports open; uninstalling deletes the app's data.
+3. PhoneAgent installs beside PocketPal AI and the old PocketPal Loyal build (`com.pocketpalai.loyal`); they share no models or chats. Keep the old app until PhoneAgent runs your models, and save your data (below) before you uninstall it.
 
-If Android reports a signature conflict, the installed `io.github.utkarshq.phoneagent` was signed with another key than the APK you are installing. Before you uninstall it, export the chats and Pals that you want to keep, and check that the exports open. Uninstalling deletes the app's data.
+Before you uninstall the old app, or PhoneAgent after a signature conflict, save what you want to keep, because uninstalling deletes the app's data:
+
+- Chats: export each chat, and check that the file opens. A chat export keeps the addresses of attached images, not the images, so save the images you want to keep separately.
+- Pals: do not rely on "Export all pals", because in this version its file holds no Pal data. Export each Pal on its own and check that each file holds the Pal's settings. When you move from the old app, you can also import the files into PhoneAgent and check the Pals there before you uninstall.
+
+If Android reports a signature conflict, the installed `io.github.utkarshq.phoneagent` was signed with another key than the APK you are installing. Save your data as above before you uninstall it.
 
 ## Galaxy Tab S9+: Loyal 6GB (owner)
 
@@ -82,10 +90,10 @@ Sub-project D: Loyal inference on the device the fork targets.
 
 After a crash, collect the log in one PowerShell window as below. The crash buffer holds the crashes of every app on the device, so never attach the whole buffer to an issue, and never save it inside the repository or a synced folder.
 
-1. Save the buffer to a temporary file with a name that is new for every collection: `$log = Join-Path $env:TEMP "phoneagent-crash-$(Get-Date -Format yyyyMMdd-HHmmss).txt"; adb logcat -d -b crash | Out-File -Encoding utf8 $log`.
+1. Save the buffer to a temporary file with a name that is new for every collection: `$log = Join-Path $env:TEMP "phoneagent-crash-$([guid]::NewGuid()).txt"; adb logcat -d -b crash | Out-File -Encoding utf8 $log`.
 2. Open the file and keep only PhoneAgent's entries, those that name `io.github.utkarshq.phoneagent`. A Java crash shows `Process: io.github.utkarshq.phoneagent` under `FATAL EXCEPTION`, and a native crash shows `>>> io.github.utkarshq.phoneagent <<<`. If you find no such entry, attach no log.
 3. Remove anything personal, and paste only that excerpt into the issue.
-4. Delete the file: `Remove-Item $log`. Do this even when you stop part-way, so that the crash buffer does not stay in the temp folder.
+4. Delete the file: `Remove-Item -LiteralPath $log`. Do this even when you stop part-way, so that the crash buffer does not stay in the temp folder.
 
 ## Pixel 10a: small-model baseline (owner)
 

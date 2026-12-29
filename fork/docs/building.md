@@ -7,7 +7,7 @@ CI builds every release from source (`.github/workflows/fork-apk.yml`). Build lo
 - Node 22.21.0 (the version in `.nvmrc`, which CI uses) with Corepack. Run Yarn as `corepack yarn`.
 - JDK 17 and Python 3.
 - Android SDK with Platforms 35 and 37, Build Tools 36.0.0 and 37.0.0, NDK 27.3.13750724, CMake 3.22.1, and Platform-Tools. Set `ANDROID_HOME` to the SDK folder.
-- The `upstream` remote, which the delta guard and the sync procedure need:
+- The `upstream` remote, which the sync procedure needs. The delta guard compares with `refs/remotes/origin/main` by default, so it needs `origin` fetched, not `upstream`:
 
   ```bash
   git remote add upstream https://github.com/a-ghorbani/pocketpal-ai.git
@@ -21,6 +21,7 @@ Run this in each PowerShell session, with your own paths:
 
 ```powershell
 $bash = '<Git folder>\bin\bash.exe'
+$env:FORK_TEST_BASH = $bash
 $env:JAVA_HOME = '<JDK 17 folder>'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $env:SHELLOPTS = 'igncr'
@@ -28,6 +29,7 @@ $env:HUSKY = '0'
 $env:RNLLAMA_SKIP_POSTINSTALL = '1'
 ```
 
+- `FORK_TEST_BASH` tells the fork tests which Bash to run the APK scripts with. Without it, those tests are skipped and `node fork/scripts/test.mjs` reports skipped tests.
 - `SHELLOPTS=igncr` lets Git Bash run upstream's `scripts/postinstall.sh` when Git checked it out with CRLF line endings.
 - `HUSKY=0` skips upstream's Git hooks.
 - `RNLLAMA_SKIP_POSTINSTALL=1` stops `llama.rn` from downloading prebuilt libraries. Fork builds compile them from source, with the Loyal patch.
@@ -70,10 +72,19 @@ Either way, the install applies upstream's patches; then `fork/scripts/postinsta
 
 ## Release APK
 
+From the repository root, remove what an earlier build left, build, and stop if Gradle fails. The removal comes first, because a failed build must not leave an older APK at the path that the APK guard reads, and because an earlier debug build can leave Hexagon DSP assets that a release build would package:
+
 ```powershell
-cd android
+$hexagon = 'android/app/src/main/assets/ggml-hexagon'
+if (Test-Path -LiteralPath $hexagon) { Remove-Item -LiteralPath $hexagon -Recurse -Force -ErrorAction Stop }
+if (Test-Path -LiteralPath $hexagon) { throw "$hexagon is still there" }
+$apk = 'android/app/build/outputs/apk/prod/release/app-prod-release-unsigned.apk'
+if (Test-Path -LiteralPath $apk) { Remove-Item -LiteralPath $apk -ErrorAction Stop }
+Push-Location android
 .\gradlew.bat --no-daemon -PrnllamaBuildFromSource=true -PreactNativeArchitectures=arm64-v8a "-PrnllamaVariants=rnllama,rnllama_v8_2_dotprod" "-Pandroid.builder.sdkDownload=false" -x :app:syncRNLlamaHtpAssets :app:assembleProdRelease
-cd ..
+$code = $LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { throw "Gradle failed with exit code $code; do not check an older APK" }
 ```
 
 The result is `android/app/build/outputs/apk/prod/release/app-prod-release-unsigned.apk`. Gradle prints upstream's warning about the debug keystore, because upstream's Gradle file points the release build at it. The APK is unsigned all the same, because the fork's override removes the signing configuration, and the APK guard below proves it. It is unsigned on purpose, because only the `release` job signs. To install it on an emulator or device, sign a copy with a throwaway key ([device-testing.md](device-testing.md#sign-a-ci-artifact-for-testing)).
@@ -83,9 +94,9 @@ The result is `android/app/build/outputs/apk/prod/release/app-prod-release-unsig
 Check the APK with the APK guard; `node fork/scripts/version.mjs` prints the expected versionName and versionCode:
 
 ```powershell
-& $bash fork/scripts/verify-apk.sh --apk android/app/build/outputs/apk/prod/release/app-prod-release-unsigned.apk --version-name <versionName> --version-code <versionCode>
+& $bash fork/scripts/verify-apk.sh --apk $apk --version-name <versionName> --version-code <versionCode>
+if ($LASTEXITCODE -ne 0) { throw 'the APK guard failed' }
 ```
-
 ## Debug build
 
 Start Metro with `corepack yarn start`. In a second session, with a device or emulator connected:
@@ -96,11 +107,7 @@ corepack yarn android --appId io.github.utkarshq.phoneagent --extra-params "-Prn
 
 The React Native CLI reads the application ID from upstream's Gradle file, so fork debug runs need `--appId`. `--extra-params` builds `llama.rn` from source with the Loyal patch, and passes `-x :app:syncRNLlamaHtpAssets` to Gradle so that the build does not copy Hexagon DSP assets, which fork builds do not ship. The CLI splits the value at spaces and appends each part to its Gradle arguments.
 
-A debug build without that flag copies the Hexagon DSP assets into `android/app/src/main/assets/ggml-hexagon`, where a later release build packages them. Before a local release build, check that the folder does not exist, and delete it if an earlier debug build left it:
-
-```powershell
-if (Test-Path android/app/src/main/assets/ggml-hexagon) { Remove-Item -Recurse -Force android/app/src/main/assets/ggml-hexagon }
-```
+A debug build without that flag copies the Hexagon DSP assets into `android/app/src/main/assets/ggml-hexagon`, where a later release build packages them. Before a local release build, `android/app/src/main/assets/ggml-hexagon` must not exist; the Release APK steps above check it and delete the folder if an earlier debug build left it.
 
 Metro writes the brand overlays (`fork/brand/`) when it starts. After you change a file under `fork/brand/`, stop Metro and start it again.
 
@@ -118,6 +125,7 @@ if ($LASTEXITCODE -ne 0) { throw 'the bundle guard failed' }
 ```
 
 Delete the folder when you finish.
+
 ## Before a pull request
 
 Run what CI's `checks` job runs, in its order:
@@ -128,7 +136,7 @@ Run what CI's `checks` job runs, in its order:
 4. `corepack yarn typecheck`
 5. `corepack yarn test --ci`
 6. `node fork/scripts/test.mjs`
-7. `node fork/scripts/check-delta.mjs`, after you commit. It compares your commits with the fork's `main`, so fetch `origin` first.
+7. `node fork/scripts/check-delta.mjs`, after you commit. It compares your commits with `refs/remotes/origin/main`, so fetch `origin` first.
 8. `node fork/scripts/check-brand.mjs`
 9. The release JS bundle and its guard, as in "Check the release JS bundle" above.
 
