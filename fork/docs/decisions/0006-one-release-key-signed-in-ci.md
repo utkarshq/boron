@@ -22,3 +22,12 @@ One RSA-4096 key in a PKCS#12 keystore, alias `phoneagent`, valid for 10,000 day
 
 - Gradle signing with secrets in the build environment: every build step, including third-party code, could read the key.
 - Manual signing on a PC for each release: the key would live on one machine, and releases would lack CI provenance.
+
+## Amendment, 2026-12-29
+
+The whole-branch review found that the development account could reach the key in two ways: through the working copy on the owner's PC, where every process of that Windows user can decrypt the password, and through a token that can approve deployments. The decision stays, with these changes:
+
+- The working copy is retired. Once the drill has proven the owner's backup, the owner deletes the keystore and its password from the PC, and only CI signs releases.
+- Agents work with a credential that can neither approve a deployment nor change the environment, its secrets, the variable, or the rulesets.
+- The owner checks the run's commit and the certificate fingerprint before approving.
+- The release guard requires one certificate across releases: the fingerprint in `.github/README.md` must equal `RELEASE_CERT_SHA256` and the fingerprint at every other published release.
