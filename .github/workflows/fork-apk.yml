@@ -112,15 +112,26 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.version-code }}
         run: |
           bash fork/scripts/verify-apk.sh --apk "$UNSIGNED_APK" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE"
-          # The guard must reject a wrong package ID.
           log="$RUNNER_TEMP/apk-guard-mutation.log"
-          if bash fork/scripts/verify-apk.sh --apk "$UNSIGNED_APK" --version-name "$VERSION_NAME" \
-              --version-code "$VERSION_CODE" --package com.pocketpalai > "$log" 2>&1; then
-            cat "$log"
-            echo "::error::The APK guard accepted the wrong package ID"
-            exit 1
-          fi
-          grep -Fq "Expected package com.pocketpalai" "$log"
+          expect_rejection() {
+            expected=$1; shift
+            if "$@" > "$log" 2>&1; then
+              cat "$log"; echo "::error::The APK guard accepted a mutation"; exit 1
+            fi
+            if ! grep -Fq -- "$expected" "$log"; then
+              cat "$log"; echo "::error::The APK guard rejected for the wrong reason"; exit 1
+            fi
+            echo "Rejected as expected: $expected"
+          }
+          guard=(bash fork/scripts/verify-apk.sh --apk "$UNSIGNED_APK" --version-name "$VERSION_NAME" --version-code "$VERSION_CODE")
+          expect_rejection 'Expected package com.pocketpalai' "${guard[@]}" --package com.pocketpalai
+          expect_rejection 'Expected versionCode 1, found' "${guard[@]}" --version-code 1
+          expect_rejection 'Found a llama.rn library outside the variant list:' env FORK_VARIANTS=rnllama "${guard[@]}"
+          expect_rejection 'Missing core library lib/arm64-v8a/librnllama_v8_2_i8mm.so' env FORK_VARIANTS="$FORK_VARIANTS,rnllama_v8_2_i8mm" "${guard[@]}"
+
+      - name: Check the plus gate in the APK
+        if: steps.scope.outputs.build == 'true'
+        run: bash scripts/verify-plus-gate.sh "$UNSIGNED_APK" --ungated
 
       - name: Check the release signing path with a throwaway key
         if: steps.scope.outputs.build == 'true'
@@ -130,7 +141,8 @@ jobs:
           RELEASE_KEYSTORE_PASSWORD: throwaway-ci-key
         run: |
           work=$(mktemp -d)
-          keytool -genkeypair -keystore "$work/throwaway.p12" -storetype PKCS12 -alias phoneagent -keyalg RSA -keysize 2048 -validity 2 -dname CN=phoneagent-ci -storepass:env RELEASE_KEYSTORE_PASSWORD
+          trap 'rm -rf "$work"' EXIT
+          keytool -genkeypair -keystore "$work/throwaway.p12" -storetype PKCS12 -alias phoneagent -keyalg RSA -keysize 4096 -validity 2 -dname CN=phoneagent-ci -storepass:env RELEASE_KEYSTORE_PASSWORD
           keytool -exportcert -keystore "$work/throwaway.p12" -storetype PKCS12 -alias phoneagent -storepass:env RELEASE_KEYSTORE_PASSWORD -file "$work/throwaway.der"
           cert=$(sha256sum "$work/throwaway.der" | cut -d ' ' -f 1)
           bash fork/scripts/sign-apk.sh --in "$UNSIGNED_APK" --out "$work/signed.apk" --keystore "$work/throwaway.p12"
@@ -143,7 +155,13 @@ jobs:
             echo "::error::The APK guard accepted a wrong signing certificate"
             exit 1
           fi
-          grep -Fq "Expected exactly one signer with certificate SHA-256 0000000000000000000000000000000000000000000000000000000000000000" "$log"
+          expected="Expected exactly one signer with certificate SHA-256 0000000000000000000000000000000000000000000000000000000000000000, found: $cert"
+          if ! grep -Fq -- "$expected" "$log"; then
+            cat "$log"
+            echo "::error::The APK guard rejected for the wrong reason"
+            exit 1
+          fi
+          echo "Rejected as expected: $expected"
 
       - if: steps.scope.outputs.build == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -192,8 +210,9 @@ jobs:
           TAG: ${{ github.ref_name }}
           CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
         run: |
-          node fork/scripts/check-release.mjs --tag "$TAG" --app-ref origin/app --repo "$GITHUB_REPOSITORY" \
+          node fork/scripts/check-release.mjs --tag "$TAG" --app-ref refs/remotes/origin/app --repo "$GITHUB_REPOSITORY" \
             --cert-sha256 "$CERT_SHA256" --notes-out "$RUNNER_TEMP/release-notes.md" --github-output
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

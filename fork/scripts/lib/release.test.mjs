@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import * as release from './release.mjs';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -14,6 +18,67 @@ const version = {
   versionName: '1.25.1-fork.2',
 };
 const cert = 'ab'.repeat(32);
+
+function scratch(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'phoneagent-release-'));
+  const git = (...args) => execFileSync('git', args, {cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  try { git('init'); return fn(dir, git); } finally { rmSync(dir, {recursive: true, force: true}); }
+}
+function commit(git) {
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'test');
+}
+test('readmeFingerprint returns the one published fingerprint', () => {
+  assert.equal(release.readmeFingerprint('\x60' + cert.toUpperCase() + '\x60 and \x60' + cert + '\x60'), cert);
+});
+test('readmeFingerprint rejects a README with no fingerprint or with two different ones', () => {
+  assert.throws(() => release.readmeFingerprint('none'), /publishes no certificate fingerprint/);
+  assert.throws(() => release.readmeFingerprint('\x60' + cert + '\x60 \x60' + 'cd'.repeat(32) + '\x60'), /publishes more than one certificate fingerprint/);
+});
+test('the committed README publishes exactly one fingerprint', () => {
+  assert.match(release.readmeFingerprint(readFileSync(join(forkDir, '../.github/README.md'), 'utf8')), /^[0-9a-f]{64}$/);
+});
+test('checkCertificateContinuity passes when the README, the variable, and earlier releases agree', () => {
+  assert.deepEqual(release.checkCertificateContinuity({current: cert, certSha256: cert, published: [{tag: 'v1', fingerprint: cert}]}), []);
+});
+test('checkCertificateContinuity reports a variable that differs from the README', () => {
+  const other = 'cd'.repeat(32);
+  assert.deepEqual(release.checkCertificateContinuity({current: cert, certSha256: other, published: []}), ['RELEASE_CERT_SHA256 (' + other + ') differs from the fingerprint in .github/README.md (' + cert + ')']);
+});
+test('checkCertificateContinuity reports an earlier release with another fingerprint', () => {
+  const other = 'cd'.repeat(32);
+  assert.deepEqual(release.checkCertificateContinuity({current: cert, published: [{tag: 'v1', fingerprint: other}]}), ['The fingerprint in .github/README.md (' + cert + ') differs from ' + other + ' at the published release v1']);
+});
+test('a tag named origin/app does not replace refs/remotes/origin/app in the first-parent check', () => scratch((dir, git) => {
+  writeFileSync(join(dir, 'x'), 'one'); commit(git); const first = git('rev-parse', 'HEAD');
+  git('tag', 'origin/app'); writeFileSync(join(dir, 'x'), 'two'); commit(git); const second = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/app', second);
+  assert.equal(release.isFirstParent(dir, second, 'refs/remotes/origin/app'), true);
+  assert.equal(release.isFirstParent(dir, second, 'refs/tags/origin/app'), false);
+  assert.equal(release.isFirstParent(dir, first, 'refs/remotes/origin/app'), true);
+}));
+test('the release guard defaults to refs/remotes/origin/app and the workflow passes it', () => {
+  assert.match(readFileSync(join(forkDir, 'scripts/check-release.mjs'), 'utf8'), /appRef: 'refs\/remotes\/origin\/app'/);
+  assert.ok(readFileSync(join(forkDir, '../.github/workflows/fork-apk.yml'), 'utf8').includes('--app-ref refs/remotes/origin/app'));
+});
+test('published release facts come from the version file and the README at each tag', () => scratch((dir, git) => {
+  mkdirSync(join(dir, 'fork')); mkdirSync(join(dir, '.github'));
+  writeFileSync(join(dir, 'fork/version.properties'), 'upstreamVersionName=1.25.1\nupstreamVersionCode=163\nforkRevision=1\n');
+  writeFileSync(join(dir, '.github/README.md'), '\x60' + cert + '\x60'); commit(git); git('tag', 'v1');
+  assert.deepEqual(release.publishedReleaseFacts(dir, ['v1']), [{tag: 'v1', versionCode: 16301, fingerprint: cert}]);
+}));
+test('extractChangelogSection ignores headings inside code fences', () => {
+  const text = '# Changelog\n\n## 1.0\n\n- Before\n\n```md\n## 2.0\n```\n\n~~~md\n## 1.0\n~~~\n\n- After\n\n## 2.0\n- Next';
+  assert.equal(extractChangelogSection(text, '1.0'), '- Before\n\n```md\n## 2.0\n```\n\n~~~md\n## 1.0\n~~~\n\n- After');
+});
+test('extractChangelogSection trims a line the same way for the start and the end of a section', () => {
+  assert.equal(extractChangelogSection('  ## 1.0\n- One\n  ## 2.0\n- Two', '1.0'), '- One');
+});
+test('the release guard accepts a displayName only if loadBrand accepts it', () => {
+  assert.equal(release.validateDisplayName('PhoneAgent 1._:/-'), 'PhoneAgent 1._:/-');
+  assert.throws(() => release.validateDisplayName('bad\nname'), /fork\/brand\/brand.json: displayName must use only letters, digits, spaces, and \. _ : \/ -/);
+});
+
 const CHANGELOG = [
   '# Changelog',
   '',
