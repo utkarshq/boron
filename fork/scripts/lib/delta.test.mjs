@@ -80,6 +80,21 @@ test('parseDelta ignores rows inside fenced code and HTML comments', () => {
   assert.throws(() => parseDelta('## Hooks in upstream files\n\x60\x60\x60\n## Disabled upstream workflows\n\x60\x60\x60'), /missing/);
 });
 
+test('parseDelta keeps fences open after non-ASCII or non-horizontal whitespace', () => {
+  for (const suffix of ['\u00a0', '\f']) {
+    const markdown = [
+      '## Hooks in upstream files',
+      '```',
+      '```' + suffix,
+      '| `hidden.js` | hidden |',
+      '```',
+      '| `real.js` | real |',
+      '## Disabled upstream workflows',
+    ].join('\n');
+    assert.deepEqual(parseDelta(markdown), {hooks: ['real.js'], disabledWorkflows: []});
+  }
+});
+
 test('checkDelta rejects a fork-owned workflow listed as disabled', () => {
   const path = '.github/workflows/fork-checks.yml';
   for (const workflowFiles of [[], [path]]) {

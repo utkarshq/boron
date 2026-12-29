@@ -16,7 +16,8 @@ if (!baseRef.startsWith('refs/') && !/^[0-9a-f]{40}$/.test(baseRef)) {
   process.exit(2);
 }
 
-const mergeBase = git(['merge-base', baseRef, 'HEAD']).trim();
+const baseCommit = baseRef.startsWith('refs/') ? git(['show-ref', '--verify', '--hash', baseRef]).trim() : baseRef;
+const mergeBase = git(['merge-base', baseCommit, 'HEAD']).trim();
 const changedPaths = splitNul(git(['diff', '--name-only', '--no-renames', '-z', mergeBase, 'HEAD']));
 const workflowFiles = splitNul(git(['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', '.github/workflows']));
 const delta = parseDelta(git(['show', 'HEAD:fork/DELTA.md']));
