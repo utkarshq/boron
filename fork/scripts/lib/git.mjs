@@ -10,7 +10,7 @@ export function git(args, {cwd = repoRoot, allowFailure = false} = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
-    if (allowFailure) {
+    if (allowFailure && typeof error.status === 'number' && error.status !== 0 && !error.signal) {
       return null;
     }
     const detail = error.stderr ? String(error.stderr).trim() : error.message;
