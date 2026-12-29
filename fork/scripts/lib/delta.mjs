@@ -17,7 +17,7 @@ export function parseDelta(markdown) {
   let inComment = false;
   for (const line of markdown.split(/\r?\n/)) {
     if (fence) {
-      const closing = /^ {0,3}([\x60~]+)\s*$/.exec(line);
+      const closing = /^ {0,3}([\x60~]+)[ \t]*$/.exec(line);
       if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length &&
           [...closing[1]].every(char => char === fence[0])) {
         fence = null;

@@ -53,12 +53,12 @@ else
   fail 'ANDROID_BUILD_TOOLS or ANDROID_HOME must be set'
 fi
 variants=${FORK_VARIANTS:-rnllama,rnllama_v8_2_dotprod}
-label=$(node -e 'const value = require(process.argv[1]).displayName; if (typeof value !== "string" || !value) process.exit(1); process.stdout.write(value)' "$script_dir/../brand/brand.json" 2>/dev/null) || fail 'node could not read the display name'
-privacy_url=$(node -e 'const value = require(process.argv[1]).privacyUrl; if (typeof value !== "string" || !value) process.exit(1); process.stdout.write(value)' "$script_dir/../brand/brand.json" 2>/dev/null) || fail 'node could not read the privacy URL'
-work=$(mktemp -d 2>/dev/null) || fail 'mktemp failed'
+label=$(node -e 'const value = require(process.argv[1]).displayName; if (typeof value !== "string" || !value) process.exit(1); process.stdout.write(value)' "$script_dir/../brand/brand.json") || fail 'node could not read the display name'
+privacy_url=$(node -e 'const value = require(process.argv[1]).privacyUrl; if (typeof value !== "string" || !value) process.exit(1); process.stdout.write(value)' "$script_dir/../brand/brand.json") || fail 'node could not read the privacy URL'
+work=$(mktemp -d) || fail 'mktemp failed'
 trap 'rm -rf "$work"' EXIT
 
-badging=$("$tools/aapt" dump badging "$apk" 2>/dev/null) || fail 'aapt failed'
+badging=$("$tools/aapt" dump badging "$apk") || fail 'aapt failed'
 badging=${badging//$'\r'/}
 grep -E '^(package|native-code|application-label):' <<< "$badging" || true
 actual_package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")
@@ -97,6 +97,7 @@ else
     line=${line%$'\r'}
     found=${line#*certificate SHA-256 digest:}
     found=${found# }
+    # apksigner from build-tools 37 prints "V3.0 Signer: ..."; earlier versions print "Signer #1 ...".
     pattern='^(Signer #1 |V[0-9]+(\.[0-9]+)* Signer: )certificate SHA-256 digest: ([0-9a-f]{64})$'
     if [[ "$line" =~ $pattern && "${BASH_REMATCH[3]}" == "$expected" ]]; then
       matched=true
@@ -105,13 +106,16 @@ else
   elif [[ "$count" != 0 ]]; then
     found=$count
   fi
-  "$matched" || fail "Expected exactly one signer with certificate SHA-256 $expected, found: $found"
+  if ! "$matched"; then
+    cat "$signer_log"
+    fail "Expected exactly one signer with certificate SHA-256 $expected, found: $found"
+  fi
 fi
 
 entries="$work/entries.txt"
-unzip -Z1 "$apk" > "$entries" 2>/dev/null || fail 'unzip failed to list APK entries'
+unzip -Z1 "$apk" > "$entries" || fail 'unzip failed to list APK entries'
 grep -Fxq assets/index.android.bundle "$entries" || fail "Missing the embedded JS bundle"
-unzip -p "$apk" assets/index.android.bundle > "$work/bundle" 2>/dev/null || fail 'unzip failed to extract the embedded JS bundle'
+unzip -p "$apk" assets/index.android.bundle > "$work/bundle" || fail 'unzip failed to extract the embedded JS bundle'
 [[ -s "$work/bundle" ]] || fail 'The embedded JS bundle is empty'
 for text in "$privacy_url" "Welcome to $label" "Changes made by $label:"; do
   LC_ALL=C grep -aF -- "$text" "$work/bundle" > /dev/null || fail "The embedded JS bundle lacks: $text"
@@ -130,7 +134,7 @@ for variant in "${variant_list[@]}"; do
   allowed+=("$core" "$jni")
   grep -Fxq "$core" "$entries" || fail "Missing core library $core"
   grep -Fxq "$jni" "$entries" || fail "Missing JNI library $jni"
-  unzip -p "$apk" "$core" > "$work/core" 2>/dev/null || fail "unzip failed to extract $core"
+  unzip -p "$apk" "$core" > "$work/core" || fail "unzip failed to extract $core"
   grep -aF explicit-post "$work/core" > /dev/null || fail "Core library $core lacks the explicit-post marker"
 done
 while IFS= read -r entry; do
