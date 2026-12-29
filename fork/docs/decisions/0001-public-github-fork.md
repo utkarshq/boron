@@ -16,7 +16,7 @@ The Loyal build lived in a private standalone repository, `utkarshq/pocketpal-lo
 - GitHub's Sync fork button, `gh repo sync`, and the compare API work across both repositories, and pull requests to upstream come from the fork network.
 - Public repositories get free Actions minutes, which the 45–60 minute APK builds need.
 - Forks start with Actions off and with upstream's workflows in the tree, so Task 1 enables Actions and disables those workflows.
-- Everything in the repository is public. The signing key and its password are to live only in the owner's backup and in the `release` environment's secrets. Until the owner retires the working copy on the build PC, a third copy lives there.
+- Everything in the repository is public. The signing key and its password are to live only in the owner's backup and in the `release` environment's secrets. Until the owner has proven the backup with the drill and deleted the working copy on the build PC, the working copy remains there as well.
 
 ## Rejected alternatives
 

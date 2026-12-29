@@ -5684,6 +5684,8 @@ Remove-Item Env:\RELEASE_KEYSTORE_PASSWORD
 
 ## Key backup drill
 
+Superseded: this table described the plan. The current state, and the state after the owner retires the working copy, are in `## Key backup drill` in `fork/docs/maintaining.md`.
+
 The release key exists in three places:
 
 | Copy | Where | Survives loss of the build PC |
@@ -6658,9 +6660,9 @@ gh run view $run --repo utkarshq/phoneagent --json status,jobs --jq '{status, jo
 Repeat the last command about every ten minutes until `apk` and `release-check` have `conclusion` `success` and the run's `status` is `waiting`. If either fails, the tag stays, and "When a release fails" in `fork/docs/maintaining.md` decides the path:
 
 - A transient or configuration cause: fix it and re-run on the same tag.
-- A defect that needs a code change: `v1.25.1-fork.1` can never get a release, and spec §7 exit criterion 4 names it. Stop and ask the owner whether `v1.25.1-fork.2` may satisfy criterion 4. Only with that approval, land the fix with `forkRevision=2` and a `## 1.25.1-fork.2` changelog section, and repeat Steps 9–11 for `v1.25.1-fork.2`.
+- A defect that needs a code change: `v1.25.1-fork.1` can never get a release, and spec §7 exit criterion 4 names it. Stop and ask the owner whether `v1.25.1-fork.2` may satisfy criterion 4. Only with that approval, land the fix with `forkRevision=2` and a `## 1.25.1-fork.2` changelog section. Step 9's commands are the record of `v1.25.1-fork.1`, and its `--commit origin/app` now exits 2. Prepare, tag, and approve `v1.25.1-fork.2` with `### Prepare a release`, `### Tag`, and `### Approve and publish` in `fork/docs/maintaining.md`, then repeat Step 11.
 
-Version substitution: once the owner has approved `v1.25.1-fork.2`, every `1.25.1-fork.1` in Steps 9–11 and in Task 13 becomes `1.25.1-fork.2`, and every `16301` becomes `16302` (versionCode = 163 × 100 + forkRevision, as `fork/scripts/lib/version.mjs` computes it). That covers commands, paths, asset and screenshot names, expected output, the `fork/STATUS.md` blocker, and PA-UP-001.
+Version substitution: once the owner has approved `v1.25.1-fork.2`, every `1.25.1-fork.1` in Step 11 and in Task 13 becomes `1.25.1-fork.2`, and every `16301` becomes `16302` (versionCode = 163 × 100 + forkRevision, as `fork/scripts/lib/version.mjs` computes it). That covers commands, paths, asset and screenshot names, expected output, the `fork/STATUS.md` blocker, and PA-UP-001.
 
 Then stop and ask the owner to approve: open `https://github.com/utkarshq/phoneagent/actions/runs/<run>`, read the `phoneagent-release-notes` artifact, choose **Review deployments**, select `release`, and choose **Approve and deploy**. Never approve it yourself.
 
@@ -6675,9 +6677,11 @@ $sha = git rev-parse --verify 'refs/tags/v1.25.1-fork.1^{commit}'
 if ($LASTEXITCODE -ne 0) { throw 'The tag did not resolve to a commit' }
 $raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
 if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
-$runs = @($raw | ConvertFrom-Json | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha })
+$rows = $raw | ConvertFrom-Json
+$runs = @($rows | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha })
 if ($runs.Count -ne 1) { throw "Expected one run for the tag and its commit, found $($runs.Count)" }
 $run = $runs[0].databaseId
+if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
 gh run watch $run --repo utkarshq/phoneagent --exit-status
 if ($LASTEXITCODE -ne 0) { throw 'The release run failed' }
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json name,isPrerelease,isDraft,assets --jq '{name, isPrerelease, isDraft, assets: [.assets[].name]}'
@@ -6983,7 +6987,7 @@ A criterion that does not hold stops the close-out: fix it through its own pull 
 
 - [ ] **Step 7: Commit, pull request, review, and merge**
 
-Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and look at each screenshot for a user name or a path. The block below stops at the first failure and pushes last, after the staged list, the redaction, and the commit's author are checked:
+Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and look at each screenshot for a user name or a path. The block below stops at the first failure and pushes last, after the staged list, the redaction, and the resulting commit's author and committer are checked. Both searches cover the close-out files only; the screenshots and the pull request evidence get the separate manual review:
 
 ```powershell
 node fork/scripts/test.mjs
@@ -6993,16 +6997,17 @@ git add -- $files
 if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
 $staged = @(git diff --cached --name-only)
 if ($LASTEXITCODE -ne 0) { throw 'git diff failed' }
-$unexpected = @($staged | Where-Object { $files -notcontains $_ })
-if ($unexpected.Count -gt 0) { throw "Unexpected staged files: $unexpected" }
-git grep --cached -n -i -F -e $env:USERNAME -e $env:COMPUTERNAME -- fork
+if ((($staged | Sort-Object) -join "`n") -cne (($files | Sort-Object) -join "`n")) { throw "The staged files are not exactly the seven close-out files: $staged" }
+git grep --cached -n -i -F -e $env:USERNAME -e $env:COMPUTERNAME -- $files
 if ($LASTEXITCODE -ne 1) { throw 'A staged file names the user or the machine, or git grep failed' }
-git grep --cached -n -E '[A-Za-z]:\\+Users' -- fork
+git grep --cached -n -E '[A-Za-z]:\\+Users' -- $files
 if ($LASTEXITCODE -ne 1) { throw 'A staged file holds an absolute local path, or git grep failed' }
-$noreply = '<[^>]+@users\.noreply\.github\.com>'
-if ((git var GIT_AUTHOR_IDENT) -notmatch $noreply -or (git var GIT_COMMITTER_IDENT) -notmatch $noreply) { throw 'The author or committer address is not a GitHub noreply address' }
 git commit -m "docs(fork): record the first prerelease, owner actions, and the upstream App Check handoff"
 if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
+$idents = git log -1 --format='%ae%n%ce'
+if ($LASTEXITCODE -ne 0) { throw 'git log failed' }
+$bad = @($idents | Where-Object { $_ -notmatch '@users\.noreply\.github\.com$' })
+if (@($idents).Count -ne 2 -or $bad.Count -gt 0) { throw 'The commit''s author or committer address is not a GitHub noreply address: amend it before anything is pushed' }
 node fork/scripts/check-delta.mjs
 if ($LASTEXITCODE -ne 0) { throw 'the delta guard failed' }
 git push -u origin HEAD

@@ -10,7 +10,7 @@ The upstream watch (`.github/workflows/fork-upstream-watch.yml`) runs every Mond
 
 The watch's issue is a reminder, not evidence. Until PA-FND-016 reworks the watch, the issue can mix two upstream revisions, miss a workflow that was renamed, and be an issue that someone else opened. Read upstream yourself, as step 1 does.
 
-Commands that read a branch use its full ref name, because a tag or a local branch named like the short form would replace it. Step 1 pins the commits, and every later command uses `$main`, `$up`, and `$app` instead of a branch name. Steps 2 and 4 are the owner's: turning Actions off and on needs Administration write, which the credential that agents work with lacks.
+Commands that read a branch use its full ref name, because a tag or a local branch named like the short form would replace it. Step 1 pins the commits, and every later command uses `$main`, `$up`, and `$app` instead of a branch name. Steps 2 and 4 are the owner's: turning Actions off and on needs Administration write, which the credential for agents is not to have ([Retire the working copy](#retire-the-working-copy)).
 
 1. Fetch both remotes, pin the commits, and check the incoming workflows. The `upstream` remote is part of the [requirements](building.md#requirements).
 
@@ -24,6 +24,7 @@ Commands that read a branch use its full ref name, because a tag or a local bran
    $app = git rev-parse --verify 'refs/remotes/origin/app^{commit}'
    if (-not ($main -and $up -and $app)) { throw 'A branch did not resolve to a commit' }
    git diff --name-status $main $up -- .github/workflows/
+   if ($LASTEXITCODE -ne 0) { throw 'git diff failed' }
    ```
 
    Read every added or changed workflow and its `on:` triggers, and tell the owner about each new one. No trigger list makes a workflow safe by itself: a filter limited to `main` still fires on the sync push, and on any pull request that targets the fork's `main`. This procedure relies on Actions being off during the sync and on every upstream workflow being disabled. For `schedule`, `pull_request_target`, `issues`, and any `push` or `pull_request` trigger with no branch filter or with a filter that names another branch, stop and ask the owner before step 2.
@@ -50,7 +51,7 @@ Commands that read a branch use its full ref name, because a tag or a local bran
    if ($now -ne $up) { throw "Upstream moved: the fork's main is $now, but step 1 inspected $up" }
    ```
 
-   The two must be equal: `gh repo sync` does not update local refs. If the block throws, upstream moved after step 1. Keep Actions off and keep the original `$up`. Inspect what came in since step 1; repeating step 1 would compare the new commit with itself:
+   The two must be equal: `gh repo sync` does not update local refs. Read what the block throws. Only `Upstream moved`, which it throws after both commits resolved and differ, leads to the recovery below. For any other throw, such as a failed fetch or a commit that did not resolve, fix the cause and run this step again. After `Upstream moved`, keep Actions off and keep the original `$up`. Inspect what came in since step 1; repeating step 1 would compare the new commit with itself:
 
    ```powershell
    git fetch upstream
@@ -83,21 +84,26 @@ Commands that read a branch use its full ref name, because a tag or a local bran
    - Compare `buildToolsVersion`, `compileSdkVersion`, and `ndkVersion` in upstream's `android/build.gradle` with the toolchain check in `.github/workflows/fork-apk.yml`, and change the check when they differ: it copies upstream's versions.
    - Run `corepack yarn lint`, `corepack yarn typecheck`, `corepack yarn test`, and `node fork/scripts/test.mjs`. They use tools that the lockfile already installed, which that rule allows; nothing newly downloaded.
 7. Push the branch and open a pull request into `app` whose body says `Closes #<issue number>`. CI runs `checks` and always builds the APK for `sync/*` branches.
-8. Merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`. Never squash. Then [check the upstream workflows](#check-the-upstream-workflows) a third time: a new workflow registers once it reaches `app`, the default branch, and must be disabled before anything else happens. If the owner left Actions off for a new workflow, disable it now, check again, and only then turn Actions on. [Release](#release) if wanted.
+8. Merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`. Never squash. Then [check the upstream workflows](#check-the-upstream-workflows) a third time: a new workflow can register once it reaches `app`, the default branch, and every workflow must be disabled before anything else happens. [Release](#release) if wanted.
 
 ### Check the upstream workflows
 
 The check runs three times in a sync: before Actions come back on (step 4), right after, and after step 8.
 
 ```powershell
-gh api --paginate "repos/utkarshq/phoneagent/actions/workflows?per_page=100" --jq '.workflows[] | [.path, .state] | @tsv'
+if (-not $up) { throw 'Run step 1 first: $up is not set' }
+$listed = @(gh api --paginate "repos/utkarshq/phoneagent/actions/workflows?per_page=100" --jq '.workflows[] | [.path, .state] | @tsv')
 if ($LASTEXITCODE -ne 0) { throw 'Listing the workflows failed' }
-git ls-tree --name-only $up .github/workflows/
+$files = @(git ls-tree --name-only $up .github/workflows/)
+if ($LASTEXITCODE -ne 0) { throw 'git ls-tree failed' }
+if ($files.Count -eq 0) { throw 'The list of upstream workflows is empty' }
+$notDisabled = @($files | Where-Object { $file = $_; @($listed | Where-Object { $_ -like "$file`tdisabled_*" }).Count -eq 0 })
+if ($notDisabled.Count -gt 0) { "Not listed, or not disabled:"; $notDisabled } else { 'Every upstream workflow is listed and disabled.' }
 ```
 
-`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file in the second list, must appear in the first list in a `disabled_` state, also when an earlier run of the check showed it disabled. Disable each one that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then list again.
+`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file in the second list, must appear in the first list in a `disabled_` state, also when an earlier run of the check showed it disabled. Disable each one that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then run the block again.
 
-A workflow in the second list that the first list does not show, or that is not `disabled_` after the second listing, stops the sync until the owner decides. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch before step 8. The owner may leave Actions off through step 8 and disable the workflow once it reaches `app`. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`, and the sync stops there.
+A workflow that the first list does not show, or that is not `disabled_` after the second run, stops the sync with Actions off, and the owner decides how to go on. Leaving Actions off is no way through, because the pull request into `app` needs the `checks` and `apk` runs. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`, and the sync stops there.
 
 ## Refresh the fork patch
 
@@ -158,23 +164,26 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    ```
 
 2. Write the release's bullets in the `## <versionName>` section at the top of `fork/CHANGELOG.md`. If the section exists, add the bullets there: a sync, or an earlier preparation, may have added it. Otherwise add the section. A version has exactly one section; the release tests fail on a second one. The release notes are that section plus a standard footer.
-3. Land both through a pull request. Then pin the commit that everything below uses, once:
+3. Land both through a pull request. Then pin the commit that everything below uses, once, from that pull request's merge commit. A later merge into `app` does not change it, and the release guard still checks that the commit lies on the first-parent history of `app`:
 
    ```powershell
+   $sha = gh pr view <number> --repo utkarshq/phoneagent --json mergeCommit --jq .mergeCommit.oid
+   if ($LASTEXITCODE -ne 0) { throw 'gh pr view failed' }
+   if ($sha -notmatch '^[0-9a-f]{40}$') { throw "The pull request has no merge commit: '$sha'" }
    git fetch origin --tags
    if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
-   $sha = git rev-parse --verify 'refs/remotes/origin/app^{commit}'
-   if ($LASTEXITCODE -ne 0) { throw 'The fork''s app branch did not resolve to a commit' }
-   $sha
+   git rev-parse --verify --quiet "$sha^{commit}"
+   if ($LASTEXITCODE -ne 0) { throw 'The merge commit is not in the local repository after the fetch' }
    ```
 
-   Check that the `checks` run for the push of `$sha` succeeded. If it is still running, wait and run only this block again; it fetches and pins nothing, so a newer merge cannot replace `$sha`:
+   Check that the `checks` run for the push of `$sha` succeeded. If it is still running, wait and run only this block again; it fetches and pins nothing, so a newer merge cannot replace `$sha`. Windows PowerShell 5.1 sends a top-level JSON array down the pipeline as one object, so the block deserializes first and filters afterwards:
 
    ```powershell
-   $raw = gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --event push --commit $sha --limit 1 --json status,conclusion
+   $raw = gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --event push --commit $sha --limit 5 --json status,conclusion,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
-   $runs = @($raw | ConvertFrom-Json)
-   if ($runs.Count -ne 1) { throw "No checks run for $sha yet" }
+   $rows = $raw | ConvertFrom-Json
+   $runs = @($rows | Where-Object { $_.headSha -eq $sha })
+   if ($runs.Count -ne 1) { throw "Expected one checks run for $sha, found $($runs.Count)" }
    if ($runs[0].status -ne 'completed') { "The checks run for $sha is $($runs[0].status): wait" }
    elseif ($runs[0].conclusion -ne 'success') { throw "The checks run for $sha ended with $($runs[0].conclusion)" }
    else { "The checks run for $sha succeeded" }
@@ -184,7 +193,7 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
 
 ### Tag
 
-A tag matching `v*` can never be moved or deleted, so every check comes before the tag. Until the owner has given agents a credential that cannot approve a deployment or change what protects the key, agents create no tag: the owner tags. Use the `$sha` from step 3 of [Prepare a release](#prepare-a-release). If your session lost it, take it from the pull request that landed the release, not from a branch: `gh pr view <number> --repo utkarshq/phoneagent --json mergeCommit --jq .mergeCommit.oid`.
+A tag matching `v*` can never be moved or deleted, so every check comes before the tag. Until the owner has given agents a credential that cannot approve a deployment or change what protects the key, agents create no tag: the owner tags. Use the `$sha` from step 3 of [Prepare a release](#prepare-a-release). If your session lost it, run the first block of that step again: it reads the same value from the same pull request, and a later merge into `app` does not change it.
 
 1. The tag exists neither locally nor on GitHub. This block throws if either lookup fails or finds the tag:
 
@@ -232,26 +241,46 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
      'main' = @{ target = 'branch'; ref = 'refs/heads/main'; rules = 'deletion,non_fast_forward' }
      'release-tags' = @{ target = 'tag'; ref = 'refs/tags/v*'; rules = 'deletion,non_fast_forward,update' }
    }
+   function Get-Rule($ruleset, [string] $Type) { @($ruleset.rules | Where-Object { $_.type -ceq $Type }) }
+   function Assert-Ruleset($ruleset) {
+     $name = [string] $ruleset.name
+     $want = $expected[$name]
+     Assert-That ($null -ne $want) "unexpected ruleset $name"
+     Assert-That ($ruleset.enforcement -ceq 'active') "$name is not active"
+     Assert-That (($ruleset.PSObject.Properties.Name -contains 'bypass_actors') -and (@($ruleset.bypass_actors).Count -eq 0)) "$name has bypass actors, or the field is missing"
+     $ref = $ruleset.conditions.ref_name
+     Assert-That (($ruleset.target -ceq $want.target) -and (@($ref.include).Count -eq 1) -and ($ref.include[0] -ceq $want.ref)) "$name targets the wrong refs"
+     Assert-That (@($ref.exclude).Count -eq 0) "$name excludes refs"
+     Assert-That (((@($ruleset.rules.type) | Sort-Object) -join ',') -ceq $want.rules) "$name has other rules than $($want.rules)"
+     if ($name -ceq 'app') {
+       $pull = @(Get-Rule $ruleset 'pull_request')
+       Assert-That (($pull.Count -eq 1) -and ((@($pull[0].parameters.allowed_merge_methods) -join ',') -ceq 'merge')) 'app allows other merge methods than merge'
+       $status = @(Get-Rule $ruleset 'required_status_checks')
+       Assert-That (($status.Count -eq 1) -and ($status[0].parameters.do_not_enforce_on_create -eq $false)) 'app does not enforce its status checks on create'
+       $checks = @($status[0].parameters.required_status_checks)
+       Assert-That ((($checks | ForEach-Object { $_.context } | Sort-Object) -join ',') -ceq 'apk,checks') 'app requires other status checks than checks and apk'
+       Assert-That (@($checks | Where-Object { $_.integration_id -ne 15368 }).Count -eq 0) 'a required status check does not come from integration 15368'
+     }
+     if ($name -ceq 'release-tags') {
+       $update = @(Get-Rule $ruleset 'update')
+       Assert-That (($update.Count -eq 1) -and ($update[0].parameters.update_allows_fetch_and_merge -eq $false)) 'release-tags lets an update fetch and merge'
+     }
+   }
    $ids = @(gh api --paginate "$repo/rulesets?per_page=100" --jq '.[].id')
    if ($LASTEXITCODE -ne 0) { throw 'Listing the rulesets failed' }
    Assert-That ($ids.Count -eq 3) "there are $($ids.Count) rulesets, not 3"
    $seen = @()
    foreach ($id in $ids) {
      $ruleset = Get-Json "$repo/rulesets/$id"
-     $want = $expected[[string] $ruleset.name]
-     Assert-That ($null -ne $want) "unexpected ruleset $($ruleset.name)"
+     Assert-Ruleset $ruleset
      $seen += $ruleset.name
-     Assert-That ($ruleset.enforcement -eq 'active') "$($ruleset.name) is not active"
-     Assert-That (($ruleset.PSObject.Properties.Name -contains 'bypass_actors') -and (@($ruleset.bypass_actors).Count -eq 0)) "$($ruleset.name) has bypass actors, or the field is missing"
-     Assert-That (($ruleset.target -eq $want.target) -and ((@($ruleset.conditions.ref_name.include) -join ',') -eq $want.ref)) "$($ruleset.name) targets the wrong refs"
-     Assert-That (((@($ruleset.rules.type) | Sort-Object) -join ',') -eq $want.rules) "$($ruleset.name) has other rules than $($want.rules)"
    }
-   Assert-That ((($seen | Sort-Object) -join ',') -eq 'app,main,release-tags') 'the rulesets are not app, main, and release-tags'
+   Assert-That ((($seen | Sort-Object) -join ',') -ceq 'app,main,release-tags') 'the rulesets are not app, main, and release-tags'
    'Settings check passed.'
    ```
 
    Stop on any failure. This check does not show that agents lack an approving credential; that is an owner action ([Retire the working copy](#retire-the-working-copy)).
-4. Run the release guard from the worktree, with the notes in a new folder:
+4. Run the release guard from the worktree, with the notes in a new folder. Reading the variable needs a credential that can read the repository's variables; being signed in to `gh` is not enough:
 
    ```powershell
    $cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
@@ -297,18 +326,20 @@ The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release
    $remote = ("$peeled" -split '\s+')[0]
    $raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
-   $runs = @($raw | ConvertFrom-Json | Where-Object { $_.headBranch -eq 'v<versionName>' -and $_.headSha -eq $sha })
+   $rows = $raw | ConvertFrom-Json
+   $runs = @($rows | Where-Object { $_.headBranch -eq 'v<versionName>' -and $_.headSha -eq $sha })
    if (($local -ne $sha) -or ($remote -ne $sha) -or ($runs.Count -ne 1)) { throw "The local tag ($local), the remote tag ($remote), and the run's commit must equal $sha, with one matching run (found $($runs.Count))" }
    $run = $runs[0].databaseId
+   if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
    "https://github.com/utkarshq/phoneagent/actions/runs/$run"
    ```
 
-2. Once `apk` and `release-check` have succeeded, the owner checks two things before approving: the run's commit is `$sha`, and the fingerprint in the `phoneagent-release-notes` artifact equals the one in `.github/README.md`. The owner approves in the browser: **Review deployments**, select `release`, then **Approve and deploy**. Agents never approve, and their credential cannot.
+2. Once `apk` and `release-check` have succeeded, the owner checks two things before approving: the run's commit is `$sha`, and the fingerprint in the `phoneagent-release-notes` artifact equals the one in `.github/README.md`. The owner approves in the browser: **Review deployments**, select `release`, then **Approve and deploy**. Agents never approve; the credential that the owner is to give them cannot ([Retire the working copy](#retire-the-working-copy)).
 3. `release-check` fails before any notes exist when the variable `RELEASE_CERT_SHA256` differs from the fingerprint in `.github/README.md` at the tag, or when the README at any other published release's tag shows another fingerprint. `release` then checks that no release was published since `release-check` ran and that the notes name the current `RELEASE_CERT_SHA256`. Then it checks the unsigned APK, signs it, checks the certificate against `RELEASE_CERT_SHA256`, and publishes a prerelease with `phoneagent-<versionName>-arm64-v8a.apk` and `SHA256SUMS.txt`, whose notes are the artifact the owner read.
 
 ### Check a published release
 
-Use a new folder for every attempt, and check the exit code of every native command:
+Use a new folder for every attempt, and check the exit code of every native command. Reading `RELEASE_CERT_SHA256` needs a credential that can read the repository's variables ([Tag](#tag) step 4):
 
 ```powershell
 $dir = (Join-Path $env:TEMP "opencode\release-check-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
@@ -343,7 +374,7 @@ gh release view v<versionName> --repo utkarshq/phoneagent --json isDraft,isPrere
 
 Never delete or edit a published release on your own; only the owner decides what happens to one.
 
-Then, by cause. The retries in the first four bullets apply only after `release not found`, or after you deleted a draft; with a public release, follow the bullets above instead.
+Then, by cause. The retries below, all but the last bullet, apply only after `release not found`, or after you deleted a draft; with a public release, follow the bullets above instead.
 
 - A transient failure, such as a network error, or a wrong secret that you have fixed: choose **Re-run failed jobs** on the run, and the owner approves again.
 - `release-check` failed with `RELEASE_CERT_SHA256 (<hex>) differs from the fingerprint in .github/README.md (<hex>)`. No notes exist yet. If the variable is the wrong value, fix it and choose **Re-run all jobs**. If the fingerprint committed in `.github/README.md` is wrong, the tagged commit must change: see the last bullet. The message `.github/README.md publishes no certificate fingerprint` or `.github/README.md publishes more than one certificate fingerprint` also needs a new commit. For `The fingerprint in .github/README.md (<hex>) differs from <hex> at the published release <tag>`, stop and ask the owner: another certificate means another key, and a new key needs a pull request that changes the one-certificate rule.
@@ -354,7 +385,7 @@ Then, by cause. The retries in the first four bullets apply only after `release 
 
 ### Rehearse signing locally
 
-Only the `release` job signs with the real key, and no copy of that key exists on a PC after the working copy is retired. To test changes to `fork/scripts/sign-apk.sh` or `fork/scripts/verify-apk.sh`, sign any unsigned APK from CI with a throwaway key that uses the release alias. The `apk` job runs the same two scripts with a throwaway key on every build, so this rehearsal is for changes you have not pushed yet. Use a new folder for every attempt, and stop at the first failing native command:
+Only the `release` job signs with the real key. Once the owner has retired the working copy, no copy of that key exists on a PC. To test changes to `fork/scripts/sign-apk.sh` or `fork/scripts/verify-apk.sh`, sign any unsigned APK from CI with a throwaway key that uses the release alias. The `apk` job runs the same two scripts with a throwaway key on every build, so this rehearsal is for changes you have not pushed yet. Use a new folder for every attempt, and stop at the first failing native command:
 
 ```powershell
 $work = (Join-Path $env:TEMP "opencode\sign-rehearsal-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
@@ -379,7 +410,7 @@ try {
 
 ## Key backup drill
 
-The table below shows the state after the owner has retired the working copy. Until then, a third copy lies on the build PC ([Retire the working copy](#retire-the-working-copy)).
+The table below shows the state once the owner has created the backup, proven it with the drill, and deleted the working copy. Until then, the working copy on the build PC remains as well ([Retire the working copy](#retire-the-working-copy)).
 
 The release key exists in two places:
 
@@ -390,7 +421,7 @@ The release key exists in two places:
 
 The key was generated on the owner's PC, and its working copy lies there until the owner deletes it. The backup is proven when the drill, run on the keystore saved from the backup and not on the working copy, ends with `Key backup check passed.` and exit code `0`.
 
-Run the drill right after creating the backup, again before the first stable release, and once a year after that. The drill, and any script that reads the key or uploads a secret, runs from a fresh detached checkout of the reviewed `app` commit, so that the script is the one that was reviewed and not whatever the working tree holds:
+Run the drill right after creating the backup, again before the first stable release, and once a year after that. The drill, and any script that reads the key or uploads a secret, runs from a fresh detached checkout of the reviewed `app` commit, so that the script is the one that was reviewed and not whatever the working tree holds. Use one PowerShell window for all of it. First, check out the commit and make a folder for the keystore outside `%TEMP%\opencode`:
 
 ```powershell
 git fetch origin
@@ -401,22 +432,28 @@ $work = Join-Path $env:TEMP "opencode\drill-$(Get-Date -Format yyyyMMdd-HHmmss)"
 git worktree add --detach $work $sha
 if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed' }
 Push-Location -LiteralPath $work -ErrorAction Stop
-if ((git rev-parse HEAD) -ne $sha) { throw 'The worktree is not at the reviewed commit' }
+if ((git rev-parse HEAD) -ne $sha) { Pop-Location; git worktree remove --force $work; throw 'The worktree is not at the reviewed commit' }
+$key = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "phoneagent-drill-key-$(Get-Date -Format yyyyMMdd-HHmmss)") -ErrorAction Stop
 ```
 
 Then:
 
-1. Save the keystore from the backup to a new temporary folder.
-2. With JDK 17 in `JAVA_HOME`, run the script from the checkout by its absolute path, and type the password from the backup when asked. A failed drill stops here; a wrapper must not catch the failure and go on:
+1. Save the keystore from the backup as `phoneagent-release.p12` into the folder in `$key`.
+2. With JDK 17 in `JAVA_HOME`, run the script from the checkout by its absolute path, and type the password from the backup when asked. The block removes the keystore copy and the checkout whatever the result, and a failure still throws afterwards; a wrapper must not catch it and go on:
 
    ```powershell
-   powershell -NoProfile -File (Join-Path $work 'fork/scripts/key-restore-check.ps1') -Keystore <saved keystore> -ExpectedSha256 <fingerprint from .github/README.md>
-   if ($LASTEXITCODE -ne 0) { throw "The drill failed with exit code $LASTEXITCODE" }
+   try {
+     powershell -NoProfile -File (Join-Path $work 'fork/scripts/key-restore-check.ps1') -Keystore (Join-Path $key.FullName 'phoneagent-release.p12') -ExpectedSha256 <fingerprint from .github/README.md>
+     if ($LASTEXITCODE -ne 0) { throw "The drill failed with exit code $LASTEXITCODE" }
+   } finally {
+     Remove-Item -LiteralPath $key.FullName -Recurse -Force -ErrorAction SilentlyContinue
+     Pop-Location
+     git worktree remove --force $work
+   }
    ```
 
-   Without `-ExpectedSha256`, the script compares with `RELEASE_CERT_SHA256`, which needs `gh` signed in; with the fingerprint from `.github/README.md` it works without `gh`. Note which of the two you used. A new Windows installation blocks `-File` scripts until its execution policy allows them. To allow this one run and nothing else, add `-ExecutionPolicy Bypass` after `-NoProfile`.
-3. Expected: `Key backup check passed.` and exit code `0`. The script compared the certificate with the expected fingerprint, then signed and verified a throwaway JAR, which proves that the private key works. It verifies the JAR without `-strict`, because the certificate is self-signed. Any other result, an error, or a run on another file than the saved keystore proves nothing; do not retire the working copy on it.
-4. Delete the temporary copy of the keystore, then `Pop-Location` and `git worktree remove $work`.
+   Without `-ExpectedSha256`, the script compares with `RELEASE_CERT_SHA256`, which needs `gh` signed in with a credential that can read the repository's variables; with the fingerprint from `.github/README.md` it works without `gh`. Note which of the two you used. A new Windows installation blocks `-File` scripts until its execution policy allows them. To allow this one run and nothing else, add `-ExecutionPolicy Bypass` after `-NoProfile`.
+3. Expected: `Key backup check passed.` and exit code `0`. The script compared the certificate with the expected fingerprint, then signed and verified a throwaway JAR, which proves that the private key works. It verifies the JAR without `-strict`, because the certificate is self-signed. Any other result, an error, or a run on another file than the saved keystore proves nothing. A failed drill never retires the working copy and never touches the password manager entry: fix the cause, then start again from the first block.
 
 If every copy is lost, there is no recovery: Android installs updates only when they are signed with the same key. A new key needs a new `RELEASE_CERT_SHA256`, new environment secrets, and a new fingerprint in `.github/README.md`, and every user must uninstall PhoneAgent, which deletes its data, before installing a build signed with it. The release guard requires the same certificate in every release, so a new key also needs a pull request that changes that rule.
 
