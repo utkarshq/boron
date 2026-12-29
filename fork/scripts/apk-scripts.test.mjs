@@ -22,11 +22,11 @@ function fixture(fn) {
   stub('unzip', 'if [[ "${FAIL_UNZIP:-}" == 1 ]]; then echo "stub unzip failure" >&2; exit 9; fi\nif [[ "$1" == -Z1 ]]; then printf "%s\\n" "$ENTRIES"; elif [[ "$3" == assets/index.android.bundle ]]; then printf "%s" "$BUNDLE"; else printf "explicit-post"; fi');
   stub('zipalign', 'if [[ "$1" == -c ]]; then if [[ "${FAIL_ALIGN:-}" == 1 && "$*" == *signed.apk* && "$*" != *unsigned.apk* ]]; then echo "stub zipalign failure" >&2; exit 1; fi; else cp "${@: -2:1}" "${@: -1}"; fi');
   stub('node', 'if [[ "${FAIL_NODE:-}" == 1 ]]; then echo "stub node failure" >&2; exit 3; fi\nexec "$REAL_NODE" "$@"');
-  stub('mktemp', 'if [[ "${FAIL_MKTEMP:-}" == 1 ]]; then echo "stub mktemp failure" >&2; exit 4; fi\nexec /usr/bin/mktemp "$@"');
+  stub('mktemp', 'if [[ "${FAIL_MKTEMP:-}" == 1 ]]; then echo "stub mktemp failure" >&2; exit 4; fi\nexec "$REAL_MKTEMP" "$@"');
   const apk = join(dir, 'unsigned.apk'); const key = join(dir, 'test.p12'); const output = join(dir, 'signed.apk');
   writeFileSync(apk, 'apk'); writeFileSync(key, 'key');
-  const env = {...process.env, PATH: tools + delimiter + process.env.PATH, STUB_DIR: tools.replaceAll('\\', '/'), ANDROID_BUILD_TOOLS: tools.replaceAll('\\', '/'), APK_FILE: apk.replaceAll('\\', '/'), REAL_NODE: process.execPath.replaceAll('\\', '/'), DISPLAY_NAME: displayName, CERT: cert, ENTRIES: entries, BUNDLE: bundle, RELEASE_KEYSTORE_PASSWORD: 'dummy'};
-  const run = (script, args, vars = {}) => spawnSync(bash, ['-c', 'export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; if [[ "${MERGE_LOG:-}" == 1 ]]; then source "$@" 2>&1; else source "$@"; fi', '--', 'fork/scripts/' + script, ...args.map(x => x.replaceAll('\\', '/'))], {cwd: repoRoot, encoding: 'utf8', env: {...env, ...vars}});
+  const env = {...process.env, STUB_DIR: tools.replaceAll('\\', '/'), ANDROID_BUILD_TOOLS: tools.replaceAll('\\', '/'), APK_FILE: apk.replaceAll('\\', '/'), REAL_NODE: process.execPath.replaceAll('\\', '/'), DISPLAY_NAME: displayName, CERT: cert, ENTRIES: entries, BUNDLE: bundle, RELEASE_KEYSTORE_PASSWORD: 'dummy'};
+  const run = (script, args, vars = {}) => spawnSync(bash, ['-c', 'export REAL_MKTEMP="$(command -v mktemp)"; export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; if [[ "${MERGE_LOG:-}" == 1 ]]; then source "$@" 2>&1; else source "$@"; fi', '--', 'fork/scripts/' + script, ...args.map(x => x.replaceAll('\\', '/'))], {cwd: repoRoot, encoding: 'utf8', env: {...env, ...vars}});
   const verify = (vars = {}, more = []) => run('verify-apk.sh', ['--apk', apk, '--version-name', '1.25.1-fork.1', '--version-code', '16301', ...more], vars);
   const sign = vars => run('sign-apk.sh', ['--in', apk, '--out', output, '--keystore', key], vars);
   try { fn({verify, sign, output}); } finally { rmSync(dir, {recursive: true, force: true}); }
@@ -47,7 +47,7 @@ test('verify-apk rejects a localized launcher label that is not the display name
 test('verify-apk rejects a forged digest line beside one it cannot read', opts, () => fixture(({verify}) => rejected(verify({SIGNER_OUTPUT: 'unreadable certificate SHA-256 digest: ' + 'cd'.repeat(32) + '\nSigner #1 certificate SHA-256 digest: ' + cert}, ['--cert-sha256', cert]), 'Expected exactly one signer with certificate SHA-256 ' + cert)));
 test('verify-apk exits 2 for an empty or malformed certificate argument', opts, () => fixture(({verify}) => {
   for (const c of ['', 'ab:cd', 'g'.repeat(64)]) {
-    rejected(verify({FAIL_AAPT: '1'}, ['--cert-sha256', c]), '--cert-sha256 must be 64 hex characters', 2);
+    rejected(verify({FAIL_NODE: '1', FAIL_MKTEMP: '1', FAIL_AAPT: '1'}, ['--cert-sha256', c]), '--cert-sha256 must be 64 hex characters', 2);
   }
 }));
 test('verify-apk prints one error line and exits 1 when aapt or unzip fails', opts, () => fixture(({verify}) => {
@@ -125,20 +125,23 @@ test("the release job's Sign step clears the encoded keystore before signing", o
       chmodSync(path, 0o755);
     };
     stub('zipalign', 'if [[ "$1" != -c ]]; then cp "${@: -2:1}" "${@: -1}"; fi');
-    stub('java', 'env >> "$JAVA_ENV"\nif [[ "$*" == *" sign "* ]]; then\n  input=${@: -1}\n  while [[ $# -gt 0 ]]; do\n    if [[ "$1" == --out ]]; then shift; cp "$input" "$1"; break; fi\n    shift\n  done\nfi');
+    stub('java', 'env >> "$JAVA_ENV"\nif [[ "$*" == *" sign "* ]]; then\n  input=${@: -1}\n  while [[ $# -gt 0 ]]; do\n    case "$1" in\n      --ks) shift; cp "$1" "$COPIED_KEY" ;;\n      --out) shift; cp "$input" "$1" ;;\n    esac\n    shift\n  done\nfi');
     const script = join(dir, 'step.sh');
-    writeFileSync(script, body.replace(/^ {10}/gm, ''));
+    const scriptBody = body.replace(/\r/g, '').replace(/^ {10}/gm, '');
+    assert.doesNotMatch(scriptBody, /\r/, 'extracted script must use LF');
+    writeFileSync(script, scriptBody);
     const posix = path => path.replaceAll('\\', '/');
     const env = {
       PATH: tools + delimiter + process.env.PATH,
       STUB_DIR: posix(tools), ANDROID_BUILD_TOOLS: posix(tools),
-      JAVA_ENV: posix(join(dir, 'java-env.txt')), RUNNER_TEMP: posix(dir),
+      JAVA_ENV: posix(join(dir, 'java-env.txt')), COPIED_KEY: posix(join(dir, 'copied-key')), RUNNER_TEMP: posix(dir),
       VERSION_NAME: '1.0-test', RELEASE_KEYSTORE_PASSWORD: 'dummy-password',
       RELEASE_KEYSTORE_B64: Buffer.from('dummy-key').toString('base64'),
     };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
     const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', 'export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; source "$1"', '--', posix(script)], {cwd: dir, env, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(join(dir, 'copied-key'), 'utf8'), 'dummy-key');
     const recorded = readFileSync(join(dir, 'java-env.txt'), 'utf8');
     assert.equal((recorded.match(/^RELEASE_KEYSTORE_PASSWORD=dummy-password$/gm) || []).length, 2);
     assert.equal(/^RELEASE_KEYSTORE_B64=/m.test(recorded), false, 'java must not inherit RELEASE_KEYSTORE_B64');

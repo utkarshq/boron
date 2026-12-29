@@ -159,7 +159,7 @@ test('the release guard accepts a displayName only if loadBrand accepts it', () 
     mkdirSync(join(dir, 'brand'));
     const invalidAscii = Array.from({length: 128}, (_, code) => String.fromCharCode(code))
       .filter(character => !/^[A-Za-z0-9 ._:/-]$/.test(character));
-    for (const name of ['PhoneAgent 1._:/-', 'ABC xyz 123', '', 'bad\nname', 'é', ...invalidAscii, 42, null, {}]) {
+    for (const name of ['PhoneAgent 1._:/-', 'ABC xyz 123', '', 'bad\nname', '\u00e9', ...invalidAscii, 42, null, {}]) {
       writeFileSync(join(dir, 'brand/brand.json'), JSON.stringify({...brand, displayName: name}));
       const errorOf = fn => {
         try {
