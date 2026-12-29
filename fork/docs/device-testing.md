@@ -72,7 +72,7 @@ Known limits until PA-FND-016: the script ignores every uninstall failure and al
 
 Before you uninstall the old app, or PhoneAgent after a signature conflict, save what you want to keep, because uninstalling deletes the app's data:
 
-- Chats: export each chat, and check that the file opens. A chat export keeps the addresses of attached images, not the images, so save the images you want to keep separately.
+- Chats: to restore chats later, use **Export current session** or **Export all sessions** in the chat menu under **Export/Import**. They write JSON files, which **Import sessions** accepts. Check that each file opens. **Export as Markdown** writes a readable transcript only: it replaces attachments with placeholders and cannot be imported. A JSON chat export keeps the addresses of attached images, not the images, so save the images you want to keep separately.
 - Pals: do not rely on "Export all pals", because in this version its file holds no Pal data. Export each Pal on its own and check that each file holds the Pal's settings. When you move from the old app, you can also import the files into PhoneAgent and check the Pals there before you uninstall.
 
 If Android reports a signature conflict, the installed `io.github.utkarshq.phoneagent` was signed with another key than the APK you are installing. Save your data as above before you uninstall it.

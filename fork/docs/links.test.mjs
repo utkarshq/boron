@@ -8,13 +8,41 @@ import {forkDir, repoRoot} from '../scripts/lib/paths.mjs';
 
 const SKIPPED_DIRECTORIES = new Set(['generated', 'plans', 'specs']);
 
-function markdownFiles(directory) {
-  const found = [];
-  for (const entry of readdirSync(directory, {withFileTypes: true})) {
+function within(base, path) {
+  const fromBase = relative(base, path);
+  return fromBase !== '..' && !fromBase.startsWith(`..${sep}`) && !isAbsolute(fromBase);
+}
+
+// Fails, naming the path, when a path that exists leaves the repository on its real path
+// (a symbolic link or junction). Every walk and every read calls this first.
+function assertInside(root, path) {
+  const lexical = within(root, path);
+  if (!lexical || (existsSync(path) && !within(realpathSync(root), realpathSync(path)))) {
+    throw new Error(`${relative(root, path)} resolves outside the repository`);
+  }
+}
+
+function readInside(root, path) {
+  assertInside(root, path);
+  return readFileSync(path, 'utf8');
+}
+
+// The entries of a folder, each checked before the caller looks at it.
+function entriesInside(root, directory) {
+  assertInside(root, directory);
+  return readdirSync(directory, {withFileTypes: true}).map(entry => {
     const path = join(directory, entry.name);
+    assertInside(root, path);
+    return {entry, path};
+  });
+}
+
+function markdownFiles(directory, root = repoRoot) {
+  const found = [];
+  for (const {entry, path} of entriesInside(root, directory)) {
     if (entry.isDirectory()) {
       if (!SKIPPED_DIRECTORIES.has(entry.name)) {
-        found.push(...markdownFiles(path));
+        found.push(...markdownFiles(path, root));
       }
     } else if (entry.name.endsWith('.md')) {
       found.push(path);
@@ -22,7 +50,6 @@ function markdownFiles(directory) {
   }
   return found;
 }
-
 function slug(heading) {
   return heading
     .trim()
@@ -99,13 +126,12 @@ function setextHeadings(text) {
   return found;
 }
 
-function scannedFiles(directory, accept) {
+function scannedFiles(directory, accept, root) {
   const found = [];
-  for (const entry of readdirSync(directory, {withFileTypes: true})) {
-    const path = join(directory, entry.name);
+  for (const {entry, path} of entriesInside(root, directory)) {
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules') {
-        found.push(...scannedFiles(path, accept));
+        found.push(...scannedFiles(path, accept, root));
       }
     } else if (accept(entry.name)) {
       found.push(path);
@@ -117,31 +143,27 @@ function scannedFiles(directory, accept) {
 // The doc anchors that scripts, Gradle files, and workflows print, as `fork/docs/<file>.md#<anchor>`.
 function printedAnchors(root = repoRoot) {
   const inDirectory = (directory, accept) =>
-    existsSync(directory) ? readdirSync(directory).filter(accept).map(name => join(directory, name)) : [];
+    existsSync(directory) ? entriesInside(root, directory).filter(({entry}) => accept(entry.name)).map(({path}) => path) : [];
   const scripts = join(root, 'fork', 'scripts');
   const sources = [
-    ...(existsSync(scripts) ? scannedFiles(scripts, name => !name.endsWith('.test.mjs')) : []),
+    ...(existsSync(scripts) ? scannedFiles(scripts, name => !name.endsWith('.test.mjs'), root) : []),
     ...inDirectory(join(root, 'fork', 'android'), name => name.endsWith('.gradle')),
     ...inDirectory(join(root, '.github', 'workflows'), name => /^fork-.*\.ya?ml$/.test(name)),
   ];
   const found = new Set();
   for (const source of sources) {
-    for (const match of readFileSync(source, 'utf8').matchAll(/fork\/docs\/([A-Za-z0-9_-]+\.md)#([A-Za-z0-9_-]+)/g)) {
+    for (const match of readInside(root, source).matchAll(/fork\/docs\/([A-Za-z0-9_-]+\.md)#([A-Za-z0-9_-]+)/g)) {
       found.add(`fork/docs/${match[1]}#${match[2]}`);
     }
   }
   return [...found].sort();
 }
 
-function within(base, path) {
-  const fromBase = relative(base, path);
-  return fromBase !== '..' && !fromBase.startsWith(`..${sep}`) && !isAbsolute(fromBase);
-}
-
 // Problems in one document: broken or outside-the-repository targets, anchors that match no
-// heading or several, and Setext headings. Containment is checked on the real path too, so a
-// symbolic link or junction cannot lead out of the repository.
-function check(file, text, {root = repoRoot, readText = path => readFileSync(path, 'utf8')} = {}) {
+// heading or several, and Setext headings in the document or in a target that is read for an
+// anchor. Containment is checked on the real path too, so a symbolic link or junction cannot
+// lead out of the repository, and a target is read only after that check.
+function check(file, text, {root = repoRoot, readText = path => readInside(root, path)} = {}) {
   const name = relative(root, file);
   const realRoot = realpathSync(root);
   const broken = [];
@@ -151,6 +173,7 @@ function check(file, text, {root = repoRoot, readText = path => readFileSync(pat
   for (const line of setextHeadings(text)) {
     broken.push(`${name}: line ${line + 1} is a Setext heading; use a # heading`);
   }
+  const targetsWithSetext = new Set();
   for (const target of linkTargets(text)) {
     if (LOCAL_ABSOLUTE.test(target)) {
       broken.push(`${name}: ${target} is a local absolute path or a file: target`);
@@ -174,7 +197,16 @@ function check(file, text, {root = repoRoot, readText = path => readFileSync(pat
     } else if (resolved !== file && !existsSync(resolved)) {
       broken.push(`${name}: ${target} does not exist`);
     } else if (wanted && resolved.endsWith('.md')) {
-      const count = headingSlugs(resolved === file ? text : readText(resolved)).filter(item => item === wanted).length;
+      const targetText = resolved === file ? text : readText(resolved);
+      const setext = resolved === file ? [] : setextHeadings(targetText);
+      if (setext.length > 0) {
+        if (!targetsWithSetext.has(resolved)) {
+          targetsWithSetext.add(resolved);
+          broken.push(`${name}: ${relative(root, resolved)} has a Setext heading at line ${setext[0] + 1}; use a # heading`);
+        }
+        continue;
+      }
+      const count = headingSlugs(targetText).filter(item => item === wanted).length;
       if (count === 0) {
         broken.push(`${name}: ${target} names no heading`);
       } else if (count > 1) {
@@ -184,15 +216,17 @@ function check(file, text, {root = repoRoot, readText = path => readFileSync(pat
   }
   return broken;
 }
+function documents() {
+  return [join(repoRoot, '.github', 'README.md'), ...markdownFiles(forkDir)];
+}
 
-const files = [join(repoRoot, '.github', 'README.md'), ...markdownFiles(forkDir)];
 test('slug follows GitHub heading anchors', () => {
   assert.equal(slug('Galaxy Tab S9+: Loyal 6GB (owner)'), 'galaxy-tab-s9-loyal-6gb-owner');
   assert.equal(slug('Upstream services in fork builds'), 'upstream-services-in-fork-builds');
 });
 
 test('relative links in the fork docs point at existing files and headings', () => {
-  const broken = files.flatMap(file => check(file, readFileSync(file, 'utf8')));
+  const broken = documents().flatMap(file => check(file, readInside(repoRoot, file)));
   assert.deepEqual(broken, []);
 });
 
@@ -264,34 +298,102 @@ test('drive paths, absolute paths, and file: targets fail', () => {
   }
 });
 
-test('a symbolic link or junction that leaves the repository fails', t => {
+// Creates a link. Only a Windows privilege error is expected, and only on Windows: it returns
+// false then, and every other error is thrown.
+function tryLink(target, path, type) {
+  try {
+    symlinkSync(target, path, type);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES')) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+// A scratch repository with one document, script, Gradle file, and workflow, beside a folder
+// outside it that holds a document and a script.
+function scratchTree(t) {
   const scratch = scratchRepo(t);
   const root = join(scratch, 'repo');
   const outside = join(scratch, 'outside');
+  const write = (base, file, content) => {
+    mkdirSync(join(base, file, '..'), {recursive: true});
+    writeFileSync(join(base, file), content);
+  };
+  write(root, 'docs/local.md', '# Local\n');
+  write(root, 'fork/docs/ok.md', '# Ok\n');
+  write(root, 'fork/scripts/ok.mjs', "console.log('fork/docs/a.md#ok');\n");
+  write(root, 'fork/android/app.gradle', '// fork/docs/b.md#ok\n');
+  write(root, '.github/workflows/fork-ok.yml', '# fork/docs/c.md#ok\n');
+  write(root, '.github/README.md', '# Readme\n');
+  write(outside, 'secret.md', '# Secret\n');
+  write(outside, 'leak.mjs', "console.log('fork/docs/leak.md#leak');\n");
+  write(outside, 'leak.gradle', '// fork/docs/leak.md#leak\n');
+  write(outside, 'fork-leak.yml', '# fork/docs/leak.md#leak\n');
+  return {root, outside};
+}
+
+test('a symbolic link or junction that leaves the repository fails', t => {
+  const {root, outside} = scratchTree(t);
   mkdirSync(join(root, 'docs'), {recursive: true});
-  mkdirSync(outside);
-  writeFileSync(join(outside, 'secret.md'), '# Secret\n');
-  writeFileSync(join(root, 'docs', 'local.md'), '# Local\n');
-  try {
-    symlinkSync(outside, join(root, 'docs', 'link'), 'junction');
-  } catch (error) {
-    t.skip(`cannot create a directory link here: ${error.code}`);
+  if (!tryLink(outside, join(root, 'docs', 'link'), 'junction')) {
+    t.skip('cannot create a directory junction without the Windows privilege');
     return;
   }
-  const page = join(root, 'docs', 'page.md');
-  const broken = check(page, '[a](link/secret.md) [b](local.md)', {root});
+  const broken = check(join(root, 'docs', 'page.md'), '[a](link/secret.md) [b](local.md)', {root});
   assert.equal(broken.length, 1, broken.join('\n'));
   assert.match(broken[0], /link\/secret\.md resolves outside the repository/);
-  try {
-    symlinkSync(join(outside, 'secret.md'), join(root, 'docs', 'linked.md'), 'file');
-  } catch (error) {
-    t.diagnostic(`the linked-document fixture is skipped: ${error.code}`);
-    return;
-  }
-  const linked = join(root, 'docs', 'linked.md');
-  assert.deepEqual(check(linked, '# Secret\n', {root}), ['docs/linked.md: the document itself resolves outside the repository'.replace(/\//g, sep)]);
 });
 
+test('a document that is a symbolic link to a file outside the repository fails', t => {
+  const {root, outside} = scratchTree(t);
+  const linked = join(root, 'docs', 'linked.md');
+  if (!tryLink(join(outside, 'secret.md'), linked, 'file')) {
+    t.skip('cannot create a file symbolic link without the Windows privilege');
+    return;
+  }
+  assert.deepEqual(check(linked, '# Secret\n', {root}), [`${join('docs', 'linked.md')}: the document itself resolves outside the repository`]);
+  assert.throws(() => markdownFiles(join(root, 'docs'), root), /docs[\\/]linked\.md resolves outside the repository/);
+});
+
+test('the document walker fails on a directory link that leaves the repository', t => {
+  const {root, outside} = scratchTree(t);
+  if (!tryLink(outside, join(root, 'fork', 'docs', 'leak'), 'junction')) {
+    t.skip('cannot create a directory junction without the Windows privilege');
+    return;
+  }
+  assert.throws(() => markdownFiles(join(root, 'fork'), root), /fork[\\/]docs[\\/]leak resolves outside the repository/);
+});
+
+test('the script, Gradle, and workflow scanner fails on a link that leaves the repository', t => {
+  for (const [name, directory] of [
+    ['a script folder', ['fork', 'scripts', 'leak']],
+    ['the Gradle folder', ['fork', 'android']],
+    ['the workflow folder', ['.github', 'workflows']],
+  ]) {
+    const {root, outside} = scratchTree(t);
+    const link = join(root, ...directory);
+    if (directory.length === 2) {
+      rmSync(link, {recursive: true, force: true});
+    }
+    if (!tryLink(outside, link, 'junction')) {
+      t.skip('cannot create a directory junction without the Windows privilege');
+      return;
+    }
+    assert.throws(() => printedAnchors(root), new RegExp(`${directory.join('[\\\\/]').replace(/\./g, '\\.')} resolves outside the repository`), name);
+  }
+});
+
+test('a Setext heading in a link target fails', () => {
+  const file = join(repoRoot, 'fork', 'docs', 'sample.md');
+  const target = join(repoRoot, 'fork', 'docs', 'privacy.md');
+  const readText = path => (path === target ? '# Same\n\nSame\n=====\n' : readFileSync(path, 'utf8'));
+  const broken = check(file, '[a](privacy.md#same)', {readText});
+  assert.equal(broken.length, 1, broken.join('\n'));
+  assert.match(broken[0], /privacy\.md has a Setext heading at line 4; use a # heading/);
+});
 test('a reference definition whose label holds a code span is checked', () => {
   const file = join(repoRoot, 'fork', 'docs', 'sample.md');
   const broken = check(file, ['See [`sync`] for the steps.', '', '[`sync`]: missing.md'].join('\n'));
@@ -325,7 +427,9 @@ test('the doc anchors that scripts and workflows print exist', () => {
   ]);
   for (const reference of references) {
     const [path, anchor] = reference.split('#');
-    const count = headingSlugs(readFileSync(join(repoRoot, path), 'utf8')).filter(item => item === anchor).length;
+    const text = readInside(repoRoot, join(repoRoot, path));
+    assert.deepEqual(setextHeadings(text), [], `${path} has a Setext heading`);
+    const count = headingSlugs(text).filter(item => item === anchor).length;
     assert.equal(count, 1, `${reference} names ${count} headings`);
   }
 });
