@@ -6664,10 +6664,12 @@ $rows = $raw | ConvertFrom-Json
 $runs = @($rows | Where-Object { $_.headBranch -ceq 'v1.25.1-fork.1' -and $_.headSha -ceq $sha })
 if ($runs.Count -ne 1) { throw "Expected one run for the tag and its commit, found $($runs.Count)" }
 $run = $runs[0].databaseId
+if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
 gh run view $run --repo utkarshq/phoneagent --json status,jobs --jq '{status, jobs: [.jobs[] | {name, status, conclusion}]}'
+if ($LASTEXITCODE -ne 0) { throw 'gh run view failed' }
 ```
 
-Repeat the last command about every ten minutes until `apk` and `release-check` have `conclusion` `success` and the run's `status` is `waiting`. If either fails, the tag stays, and "When a release fails" in `fork/docs/maintaining.md` decides the path:
+Repeat the last two lines about every ten minutes until `apk` and `release-check` have `conclusion` `success` and the run's `status` is `waiting`. If either fails, the tag stays, and "When a release fails" in `fork/docs/maintaining.md` decides the path:
 
 - A transient or configuration cause: fix it and re-run on the same tag.
 - A defect that needs a code change: `v1.25.1-fork.1` can never get a release, and spec §7 exit criterion 4 names it. Stop and ask the owner whether `v1.25.1-fork.2` may satisfy criterion 4. Only with that approval, land the fix with `forkRevision=2` and a `## 1.25.1-fork.2` changelog section. Step 9's commands are the record of `v1.25.1-fork.1`, and its `--commit origin/app` now exits 2. Prepare, tag, and approve `v1.25.1-fork.2` with `### Prepare a release`, `### Tag`, and `### Approve and publish` in `fork/docs/maintaining.md`, then repeat Step 11.

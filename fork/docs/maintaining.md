@@ -190,8 +190,8 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    $rows = $raw | ConvertFrom-Json
    $runs = @($rows | Where-Object { $_.headSha -ceq $sha })
    if ($runs.Count -ne 1) { throw "Expected one checks run for $sha, found $($runs.Count)" }
-   if ($runs[0].status -ne 'completed') { "The checks run for $sha is $($runs[0].status): wait" }
-   elseif ($runs[0].conclusion -ne 'success') { throw "The checks run for $sha ended with $($runs[0].conclusion)" }
+   if ($runs[0].status -cne 'completed') { "The checks run for $sha is $($runs[0].status): wait" }
+   elseif ($runs[0].conclusion -cne 'success') { throw "The checks run for $sha ended with $($runs[0].conclusion)" }
    else { "The checks run for $sha succeeded" }
    ```
 
@@ -253,7 +253,7 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
      $want = $expected[$name]
      Assert-That ($null -ne $want) "unexpected ruleset $name"
      Assert-That ($ruleset.enforcement -ceq 'active') "$name is not active"
-     Assert-That (($ruleset.PSObject.Properties.Name -contains 'bypass_actors') -and (@($ruleset.bypass_actors).Count -eq 0)) "$name has bypass actors, or the field is missing"
+     Assert-That (($ruleset.PSObject.Properties.Name -ccontains 'bypass_actors') -and (@($ruleset.bypass_actors).Count -eq 0)) "$name has bypass actors, or the field is missing"
      $ref = $ruleset.conditions.ref_name
      Assert-That (($ruleset.target -ceq $want.target) -and (@($ref.include).Count -eq 1) -and ($ref.include[0] -ceq $want.ref)) "$name targets the wrong refs"
      Assert-That (@($ref.exclude).Count -eq 0) "$name excludes refs"
@@ -264,10 +264,8 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
        $status = @(Get-Rule $ruleset 'required_status_checks')
        Assert-That (($status.Count -eq 1) -and ($status[0].parameters.do_not_enforce_on_create -eq $false)) 'app does not enforce its status checks on create'
        $checks = @($status[0].parameters.required_status_checks)
-       
-Assert-That ($checks.Count -eq 2) "app requires $($checks.Count) status checks, not 2"
-       
-foreach ($context in 'checks', 'apk') {
+       Assert-That ($checks.Count -eq 2) "app requires $($checks.Count) status checks, not 2"
+       foreach ($context in 'checks', 'apk') {
          $found = @($checks | Where-Object { $_.context -ceq $context })
          Assert-That (($found.Count -eq 1) -and ($found[0].integration_id -eq 15368)) "app does not require $context exactly once from integration 15368"
        }
