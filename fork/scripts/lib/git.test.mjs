@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {test} from 'node:test';
@@ -27,7 +27,7 @@ test("git runs in the given cwd and puts git's stderr in the error", () => {
     });
     assert.equal(git(['status'], {cwd, allowFailure: true}), null);
     git(['init', '-q'], {cwd});
-    assert.equal(resolve(git(['rev-parse', '--show-toplevel'], {cwd}).trim()), resolve(cwd));
+    assert.equal(realpathSync.native(git(['rev-parse', '--show-toplevel'], {cwd}).trim()), realpathSync.native(cwd));
   } finally {
     for (const [name, value] of gitVariables) process.env[name] = value;
     rmSync(cwd, {recursive: true, force: true});

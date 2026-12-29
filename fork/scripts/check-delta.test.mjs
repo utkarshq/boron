@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {repoRoot} from './lib/paths.mjs';
 
 const command = join(repoRoot, 'fork/scripts/check-delta.mjs');
+const bash = process.platform === 'win32' ? process.env.FORK_TEST_BASH : 'bash';
 const withoutGitEnv = env => Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
 const cleanEnv = withoutGitEnv(process.env);
 const runScratchGit = (cwd, args, env = process.env) =>
@@ -38,15 +39,14 @@ test('watch rejects workflow names ending with a newline in both filters', () =>
   assert.equal((watch.match(/test\("\^\[A-Za-z0-9\._\/-\]\+\\\\z"\)/g) || []).length, 2);
 });
 
-test('watch only prints None when no workflow name was omitted', () => {
-  const watch = readFileSync(join(repoRoot, '.github/workflows/fork-upstream-watch.yml'), 'utf8');
+test('watch only prints None when no workflow name was omitted', {skip: !bash}, () => {
+  const watch = readFileSync(join(repoRoot, '.github/workflows/fork-upstream-watch.yml'), 'utf8').replace(/\r\n/g, '\n');
   const marker = '            echo "Incoming workflow changes:"\n            echo\n';
   const markerPos = watch.indexOf(marker);
   const start = markerPos + marker.length;
   const end = watch.indexOf('            if (( omitted > 0 ));', start);
   assert.ok(markerPos >= 0 && end > start);
   const snippet = watch.slice(start, end);
-  const bash = process.env.FORK_TEST_BASH || 'bash';
   for (const [workflows, omitted, expected] of [['', '2', ''], ['', '0', 'None.\n'], ['- safe', '2', '- safe\n']]) {
     const result = spawnSync(bash, ['-c', snippet], {env: {...cleanEnv, workflows, omitted}, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stderr);
