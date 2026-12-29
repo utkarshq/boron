@@ -15,14 +15,15 @@ Read this file before any work on the fork. It overrides the root `AGENTS.md` wh
 - Fork-owned paths: `fork/**`, `.github/README.md`, `.github/workflows/fork-*.yml`. Put fork code there.
 - Upstream files get small hooks only, each with a row in `fork/DELTA.md`. The delta guard fails when the rows and the branch disagree. Add a hook only when no fork-owned alternative exists, and say why in the pull request.
 - Branding never edits upstream source or `src/locales/*.json`. Change `fork/brand/strings.json` or `fork/brand/code.json`; Metro applies them when it bundles.
-- Modules that Metro loads are CommonJS `.js` and must pass `corepack yarn lint`. Scripts and tests are Node ESM `.mjs`; tests are named `*.test.mjs`.
+- Modules that Metro loads are CommonJS `.js` and must pass `corepack yarn lint`. JavaScript scripts and tests are Node ESM `.mjs`; tests are named `*.test.mjs`. The fork also has Bash scripts for CI (`fork/scripts/*.sh`) and PowerShell 5.1 scripts for the owner's PC (`fork/scripts/*.ps1`).
 - No new dependencies. `package.json` and `yarn.lock` stay upstream's; fork scripts use Node built-ins only.
 - Upstream's `.gitignore` ignores `workflows/`. Add a new fork workflow once with `git add -f`.
 - Keep LF line endings. Never edit `fork/patches/*.patch` by hand; regenerate it (`fork/docs/maintaining.md`).
 
 ## Branches and pull requests
 
-- Work IDs are `PA-<TRACK>-<NNN>`; `FND` is the foundation track. Branch from `origin/app` as `feature/PA-<TRACK>-<NNN>-<slug>`.
+- Work IDs are `PA-<TRACK>-<NNN>`; `FND` is the foundation track. Branch from `refs/remotes/origin/app` as `feature/PA-<TRACK>-<NNN>-<slug>`.
+- Name a remote branch by its full ref name (`refs/remotes/origin/app`, `refs/remotes/origin/main`, `refs/remotes/upstream/main`), or by a commit ID resolved from it. A tag or a local branch with the short name would replace it, and `fork/rules.test.mjs` fails on the short names in the guides.
 - Every change reaches `app` through a pull request merged with a merge commit. Never squash, rebase, or force-push.
 - Never push to `main`. It changes only through `gh repo sync utkarshq/phoneagent --branch main`, never with `--force`.
 - Upstream syncs use a `sync/<upstream-version>` branch and the procedure in `fork/docs/maintaining.md`.
@@ -41,7 +42,7 @@ Run from the repository root.
 | Brand guard | `node fork/scripts/check-brand.mjs` |
 | Bundle guard | `node fork/scripts/check-bundle.mjs <bundle>` after `react-native bundle` (see `fork/docs/building.md`) |
 | Fork version | `node fork/scripts/version.mjs` |
-| Pre-tag check | `node fork/scripts/check-release.mjs --tag v<versionName>` |
+| Pre-tag check | The steps in [Tag](docs/maintaining.md#tag): one pinned commit, then `check-release.mjs` |
 
 ## Gates for every change
 
@@ -52,19 +53,20 @@ Run from the repository root.
 - The same failure twice: escalate to a stronger model. After four fix cycles on one defect, stop and report the evidence and options to the owner.
 - One implementation session per worktree.
 - Never claim a check you did not run. Pull request descriptions list each command and its result.
+- A green `apk` job may have skipped the build. Read its `APK build needed:` line, above all when a pull request changes `fork/scripts/lib/apk-scope.mjs`: a pull request runs its own copy of that file, so a change to it can skip its own build.
 
 ## Roles
 
-The repository records roles, not model IDs. Re-verify model IDs at the start of each session.
+Tracked files record roles and model families, not model IDs (the spec's role table is the exception). Re-verify model IDs at the start of each session. A review record in a pull request names each model ID with its family: `Anthropic`, `OpenAI`, or `Google`.
 
 | Role | Model family |
 |---|---|
 | Orchestrator and planner | Anthropic |
 | Recon | Anthropic, small model |
-| Builder: Gradle, CI, shell | GPT |
+| Builder: Gradle, CI, shell | OpenAI |
 | Builder: TypeScript, Kotlin, tests | Anthropic |
-| Reviewer of Anthropic-authored work | GPT |
-| Reviewer of GPT-authored work | Anthropic, not the builder's model |
+| Reviewer of Anthropic-authored work | OpenAI |
+| Reviewer of OpenAI-authored work | Anthropic, not the builder's model |
 | Visual verifier for screenshots | Google |
 
 No model family approves work written by its own family.
@@ -77,6 +79,10 @@ No model family approves work written by its own family.
 - Change the package ID `io.github.utkarshq.phoneagent`.
 - Move or delete tags matching `v*`.
 - Set `PLUS_STORE_GATE` in fork builds.
+- Read, list, or copy anything under `%LOCALAPPDATA%\phoneagent\`. It holds the release key's working copy until the owner retires it.
+- Work with a credential that can approve deployments or change the repository's administration, environments, secrets, or variables. Stop and tell the owner instead. Until the owner has retired the release key's working copy and removed their own credential from this Windows account, also run no install, no Gradle or Metro build, and no newly downloaded tool here, and create no tag: [Retire the working copy](docs/maintaining.md#retire-the-working-copy) states the rule, and CI is the gate.
+- Publish a local user name, a machine name, or an absolute local path: not in a file, a commit message, a pull request, a review record, or a screenshot.
+- Commit with an author address that is not a GitHub noreply address. Before the first commit of a session, check that `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` both show a `@users.noreply.github.com` address.
 
 ## Handoffs
 

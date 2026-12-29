@@ -1,7 +1,7 @@
 # PhoneAgent fork foundation and identity: design
 
 - **Sub-project:** A (fork foundation and identity)
-- **Status:** Approved 2026-12-27. The owner approved §1 and §2 and delegated the remaining decisions. Revised after cross-family review rounds 1 and 2 (see [Review log](#review-log)).
+- **Status:** Approved 2026-12-27. The owner approved §1 and §2 and delegated the remaining decisions. Revised after cross-family review rounds 1 and 2, and amended after the whole-branch review (round 3; see [Review log](#review-log)).
 - **Work ID prefix:** `PA-FND`
 - **Repository:** https://github.com/utkarshq/phoneagent, a GitHub fork of `a-ghorbani/pocketpal-ai`
 - **Upstream base:** `ae0e9438` (v1.25.1, versionCode 163)
@@ -81,6 +81,8 @@ A weekly workflow (§4) opens or updates one issue labeled `upstream-sync` when 
 6. Push the branch and open a pull request into `app`. CI runs `checks` and always runs the full `apk` build for `sync/*` branches.
 7. Merge with a merge commit. Tag a release if wanted.
 
+Commands that read a branch use its full ref name, such as `refs/remotes/origin/main`, because a tag or a local branch with the short name would replace it. The short names in this document denote those branches.
+
 The sync stays manual on purpose: the token GitHub gives workflows cannot push commits that modify `.github/workflows/`, so an automated sync would fail whenever upstream changes its CI.
 
 ### Upstream contributions
@@ -105,7 +107,7 @@ fork/
   DELTA.md                  every upstream file the fork touches, and the disabled upstream workflows
   NOTICE.md                 attributions
   .gitattributes            LF for shell scripts; patches stay byte-exact
-  .gitignore                ignores generated/
+  .gitignore                ignores generated/ and key files
   version.properties        upstreamVersionName, upstreamVersionCode, forkRevision
   metro.js                  Metro wrapper: generates overlays, redirects JSON, installs the transformer
   metro-transformer.js      applies code overlays, then calls upstream's Babel transformer
@@ -182,8 +184,8 @@ Gradle resolves `file()` paths in this script against `android/app/`; the script
 | Version | Gradle configuration | Upstream's versionName or versionCode differs from `fork/version.properties`, or `forkRevision` is outside 1–99 |
 | Brand | `checks` job | Upstream changed the English text a locale entry was written against; a curated key disappeared; a code literal's occurrence count changed; a value in any locale mentions PocketPal (any spacing) under an unclassified key; or a non-comment line in `src/` (tests excluded) mentions PocketPal without a code-overlay entry |
 | Bundle | `checks` job | The release JS bundle lacks the display name, the rewritten attribution, the fork notices, or the fork URLs; or it still contains a retired upstream URL, or the original English of a renamed value at least 20 characters long. "PocketPal AI" alone is not checked, because attribution keeps it; the brand guard's tests cover the heading replacement |
-| APK | `apk` job | Wrong package ID, any ABI besides `arm64-v8a`, no embedded JS bundle, a core library in the variant list (`rnllama`, `rnllama_v8_2_dotprod`) or its JNI library missing, no `explicit-post` marker in a core library, any `.gguf` or `assets/ggml-hexagon/` entry, a version mismatch, or a signature present |
-| Release | `release-check` and `release` jobs | The tag differs from `v<versionName>`; the tagged commit is not on the first-parent history of `origin/app`; the versionCode is not greater than every published fork release's; or the signed APK's certificate differs from `RELEASE_CERT_SHA256` |
+| APK | `apk` job | Wrong package ID; a launcher label in any locale that is not the display name; any ABI besides `arm64-v8a`; an embedded JS bundle that is missing, empty, or lacks the fork's privacy URL, welcome line, or patch notice; the Plus store-gate marker in that bundle; a core library in the variant list (`rnllama`, `rnllama_v8_2_dotprod`) or its JNI library missing; any other `librnllama*.so`; no `explicit-post` marker in a core library; any `.gguf` or `assets/ggml-hexagon/` entry; a version mismatch; or a signature present |
+| Release | `release-check` and `release` jobs | The tag differs from `v<versionName>`; the tagged commit is not on the first-parent history of `refs/remotes/origin/app`; the versionCode is not greater than every published fork release's; the certificate fingerprint in `.github/README.md` at the tagged commit differs from `RELEASE_CERT_SHA256` or from the README's fingerprint at any other published release's tag; or the signed APK's certificate differs from `RELEASE_CERT_SHA256` |
 
 ## 3. Identity
 
@@ -227,11 +229,11 @@ Implementation audits every locale. Each value that mentions PocketPal gets an e
 |---|---|---|
 | Firebase App Check, benchmark upload, feedback and error reports | Unavailable: Firebase is not configured | Each entry point fails gracefully; otherwise hide it with a hook listed in `fork/DELTA.md` |
 | PocketPal Plus features | Unlocked, as in upstream source builds; the Plus screen never opens | Fork CI never sets `PLUS_STORE_GATE` |
-| Store purchases | Unavailable: not a store build | None |
+| Store purchases | Unavailable: not a store build. The app still asks Google Play for earlier purchases at each start and each return to the foreground | Listed in `fork/docs/privacy.md` |
 | PalsHub | Runs without backend keys | Audit and record the behavior |
 | Privacy policy and terms links | Point to the fork's `fork/docs/privacy.md` and `LICENSE` | Code overlay |
 | `pocketpal://hub` deep links | Both apps claim them when both are installed | Accepted for A |
-| Hugging Face User-Agent | Still says PocketPal | Accepted for A; revisit at the brand gate |
+| Outbound identities: the Hugging Face User-Agent (JS and the native downloader), `owned_by` in the local API's model list, the You.com integration token, and the Firecrawl origin | Still name PocketPal | Accepted for A; decide each at the brand gate |
 
 ### Brand gate
 
@@ -240,6 +242,7 @@ Before the first stable (non-prerelease) release:
 1. Choose a final name and icon and check them for collisions with existing AI apps.
 2. Update `fork/brand/brand.json` and the icon, and rename the repository (GitHub redirects the old URL). The package ID stays.
 3. The owner completes the key backup drill (§4).
+4. Decide for each outbound identity in the table above whether it keeps naming PocketPal, and replace or keep the splash and welcome artwork.
 
 ## 4. Build, CI, signing, versioning, and releases
 
@@ -267,9 +270,9 @@ The APK build ports the steps of the old `loyal-apk.yml` with new triggers; the 
 ### Signing (D6)
 
 - One RSA-4096 key in a PKCS#12 keystore, alias `phoneagent`, valid for 10,000 days, subject `CN=utkarshq`, with a random 32-character password. Generated once on the owner's PC.
-- **Working copy:** `%LOCALAPPDATA%\phoneagent\release\` holds the keystore and its password, encrypted with Windows DPAPI for the current user. This copy is for convenience and is not a backup: DPAPI ciphertext is unreadable without this Windows profile.
-- **Owner backup:** the keystore file (encrypted by its password) plus the password, stored by the owner where they survive loss of this PC, such as a password manager entry with the file attached. `fork/scripts/key-restore-check.ps1` reads a keystore copy, prompts for the password, and compares the certificate's SHA-256 with `RELEASE_CERT_SHA256`. The owner runs it against the backup before the first stable release. Prereleases may ship earlier; losing the key in that window forces prerelease users to reinstall.
-- **CI copy:** GitHub environment `release` holds the secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`. It deploys only from tags matching `v*` and requires the owner's approval for every deployment. GitHub runs the workflow file from the tagged commit, so no check inside the workflow can authorize a release; the owner's approval in GitHub is the boundary. Agents never approve `release` deployments. The certificate's SHA-256 fingerprint goes in the repository variable `RELEASE_CERT_SHA256`, which is public by design.
+- **No working copy:** the key was generated in `%LOCALAPPDATA%\phoneagent\release\`, where the keystore lies beside its password, encrypted with Windows DPAPI for the current user. Every process of that user can decrypt it, including builds and agents. Once the drill has proven the owner's backup, the owner deletes the keystore and `password.dpapi` from that folder and from every backup of it. From then on only CI signs releases, rehearsals use throwaway keys, and agents never read that folder. Until the owner has deleted it, the working copy exists, and no install or build runs on that account.
+- **Owner backup:** the keystore file (encrypted by its password) plus the password, stored by the owner where they survive loss of this PC, such as a password manager entry with the file attached. `fork/scripts/key-restore-check.ps1` reads a keystore copy, prompts for the password, and compares the certificate's SHA-256 with `RELEASE_CERT_SHA256`. The owner runs it against the backup, from a fresh detached checkout of the reviewed `app` commit: right after creating the backup, again before the first stable release, and once a year after that. Prereleases may ship earlier; losing the key in that window forces prerelease users to reinstall.
+- **CI copy:** GitHub environment `release` holds the secrets `RELEASE_KEYSTORE_B64` and `RELEASE_KEYSTORE_PASSWORD`. It deploys only from tags matching `v*` and requires the owner's approval for every deployment. GitHub runs the workflow file from the tagged commit, so no check inside the workflow can authorize a release; the owner's approval in GitHub is the boundary. Agents never approve `release` deployments. They are to work with a credential that has no write access to Administration, Environments, Secrets, Variables, or Deployments, so that it can neither approve one nor change what protects the key; until the owner gives them such a credential, agents create no tag and change no deployment, environment, secret, variable, or ruleset. The owner approves in the browser, after checking that the run's commit is the reviewed merge commit on `app` and that the fingerprint in the release notes equals the one in `.github/README.md`. The certificate's SHA-256 fingerprint goes in the repository variable `RELEASE_CERT_SHA256`, which is public by design.
 - Only the `release` job uses the environment. It runs no install or build step: it checks out the tag shallowly for `fork/scripts/verify-apk.sh` and downloads the APK and release notes from the `apk` and `release-check` jobs of the same run. It is the only job with `contents: write`. Pull request runs never receive the secrets.
 - The owner's backup drill also signs and verifies a throwaway JAR with the restored key, proving the private key works and not just the certificate.
 
@@ -283,7 +286,7 @@ The APK build ports the steps of the old `loyal-apk.yml` with new triggers; the 
 
 ### Releases
 
-Before pushing a tag, run `node fork/scripts/check-release.mjs --tag v<versionName>` locally; it runs the same checks as `release-check`, so a malformed tag is caught before it becomes immutable.
+Before pushing a tag, follow `### Tag` in `fork/docs/maintaining.md`. It runs `node fork/scripts/check-release.mjs` with the pinned commit and `RELEASE_CERT_SHA256`, the same checks as `release-check`, so a malformed tag is caught before it becomes immutable.
 
 On a tag, `release-check` runs in parallel with `apk`, without privileges: it checks out full history, runs the release guard, extracts the version's section of `fork/CHANGELOG.md`, and passes the expected versionName and versionCode on. `release` waits for both jobs and for the owner's approval. It checks the unsigned APK against the validated versionName and versionCode, aligns it with `zipalign`, signs it once with `apksigner`, verifies the certificate against `RELEASE_CERT_SHA256`, and creates a GitHub prerelease with these assets:
 
@@ -292,7 +295,7 @@ On a tag, `release-check` runs in parallel with `apk`, without privileges: it ch
 
 The release body combines that version's section of `fork/CHANGELOG.md` with a standard footer: unofficial build, upstream base version, versionCode, and the certificate fingerprint. Releases stay prereleases until the brand gate passes.
 
-If a release fails after its tag exists, the tag stays (tags are immutable) without a release. Fix the cause, increment `forkRevision`, add a `fork/CHANGELOG.md` section, and tag again.
+If a release fails after its tag exists, the tag stays (tags are immutable). A failure that needs no change to the tagged commit and left no public release (a transient error, a corrected secret or variable, or a run canceled in the queue) may be retried by re-running that run's jobs, after any draft it left is deleted, and each retry needs the owner's approval again. Any other failure leaves the tag without a release: fix the cause, increment `forkRevision`, add a `fork/CHANGELOG.md` section, and tag again.
 
 ## 5. Migration from pocketpal-loyal
 
@@ -360,7 +363,7 @@ Sub-project A is done when all of these hold, each backed by fresh command outpu
 7. The docs exist and match behavior: `.github/README.md`, `fork/AGENTS.md`, `fork/STATUS.md`, `fork/CHANGELOG.md`, `fork/DELTA.md`, `fork/NOTICE.md`, `fork/docs/maintaining.md`, `fork/docs/building.md`, `fork/docs/device-testing.md`, `fork/docs/privacy.md`, and ADRs D1–D7.
 8. `utkarshq/pocketpal-loyal` is archived.
 
-These remain with the owner: the Tab S9+ inference test (D), choosing the brand, approving the first upstream pull request, and the key backup drill.
+These remain with the owner: the Tab S9+ inference test (D), choosing the brand, approving the first upstream pull request, the key backup drill, retiring the working copy of the key, and giving agents a credential that cannot approve a release.
 
 ## 8. Risks
 
@@ -373,6 +376,7 @@ These remain with the owner: the Tab S9+ inference test (D), choosing the brand,
 | An APK build takes 45–60 minutes, so sync pull requests wait | Accepted; the `apk` job skips its build on pull requests that cannot affect native code |
 | The hosted runner's NDK or platform versions change | The toolchain check fails fast and names the missing file |
 | The release key is lost | The owner's backup and the restore drill; the README publishes the certificate fingerprint |
+| The release key or an approving credential is taken from the development PC | No working copy of the key once the drill has proven the backup, and a credential for agents that cannot approve a deployment or change what protects the key; until both are in place, no install or build runs on that account. The owner checks the commit and the fingerprint before approving, and the release guard requires one certificate across releases. Residual risk: the owner's signed-in browser session on that PC, which the owner either accepts or removes by moving builds and agents to a separate Windows account or VM |
 | A tag points at unreviewed code | Owner approval on the `release` environment; `release-check` requires the commit on the first-parent history of `app`; the tag ruleset keeps published tags immutable |
 | A new upstream workflow runs in the fork when `main` syncs | Pre-sync workflow inspection (§1); read-only default token permissions; the delta guard requires listing it |
 | Users mistake the fork for PocketPal AI | Unofficial notice now; a distinct name and icon before any stable release |
@@ -418,3 +422,15 @@ Reviewer recommendations adopted: clear ABI filters; scope the source guard to `
 | patch-package needs `--error-on-fail` | Required and propagated (§2, §5) |
 | New upstream workflows can run before the guard | Pre-sync inspection and handling procedure; read-only default token permissions (§1) |
 | More hard-coded user-visible brand strings | Code overlay covers the chat export and local API messages; a source scan requires every mention to be replaced or kept with a reason (§2, §3) |
+
+**Round 3** (whole-branch review of `ae0e9438..055581d0` by two reviewers of different model families, 2026-12-29). Addressed in this amendment:
+
+| Finding | Resolution |
+|---|---|
+| The development account could reach the release key through the working copy and through the owner's token | Owner actions: retire the working copy once the drill has proven the backup, and give agents a credential that cannot approve or administer; until then, no install or build on that account; the owner's checks before approval (§4, §8) |
+| Nothing enforced one certificate across releases | The release guard compares the README's fingerprint with the variable and with every published release (§2) |
+| The APK guard checked the bundle's name only and missed extra `llama.rn` libraries and localized labels | Bundle content, library, and label checks (§2) |
+| A tag could replace a short branch name such as `origin/app` | Full ref names in commands (§1, §2) |
+| The store purchases row hid the purchase check at each start | Recorded, and listed in the privacy notice (§3) |
+| Outbound identities beyond the Hugging Face User-Agent, and upstream's in-app artwork | Listed; decided at the brand gate (§3) |
+| The retry rule contradicted the release procedure | A retry without a change to the tagged commit is allowed, with a new approval (§4) |
