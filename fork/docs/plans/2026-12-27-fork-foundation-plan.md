@@ -5694,12 +5694,7 @@ The release key exists in three places:
 
 Creating the backup: see "Retire the working copy" under "Key backup drill" in `fork/docs/maintaining.md`, which holds the current block and its safeguards.
 
-Then run the drill before the first stable release, and once a year after it:
-
-1. Save the keystore from the backup to a temporary folder.
-2. With JDK 17 in `JAVA_HOME`, run `powershell -NoProfile -File fork/scripts/key-restore-check.ps1 -Keystore <saved keystore>` and type the password from the backup when asked.
-3. Expected: `Key backup check passed.` The script compared the certificate with `RELEASE_CERT_SHA256`, then signed and verified a throwaway JAR, which proves that the private key works.
-4. Delete the temporary copy.
+The drill: see "Key backup drill" in `fork/docs/maintaining.md`, which runs it from a fresh detached checkout of the reviewed `app` commit and holds the current commands.
 
 If every copy is lost, there is no recovery: Android installs updates only when they are signed with the same key. A new key needs a new `RELEASE_CERT_SHA256`, new environment secrets, and a new fingerprint in `.github/README.md`, and every user must uninstall PhoneAgent, which deletes its data, before installing a build signed with it.
 
@@ -6476,7 +6471,7 @@ git diff --exit-code $reviewed -- fork/scripts/key-restore-check.ps1
 if ($LASTEXITCODE -ne 0) { throw 'fork/scripts/key-restore-check.ps1 differs from the reviewed commit; stop and review it again' }
 ```
 
-Steps 4 to 7 are done and are never run again: they read the working copy of the release key, which "Retire the working copy" in `fork/docs/maintaining.md` retires.
+Steps 4 to 7 are done and are never run again, because they read the working copy, which the owner retires after the key backup drill ("Retire the working copy" in `fork/docs/maintaining.md`).
 
 - [ ] **Step 4: Generate the release key (orchestrator)**
 
@@ -6678,18 +6673,23 @@ In the local environment:
 ```powershell
 $sha = git rev-parse --verify 'refs/tags/v1.25.1-fork.1^{commit}'
 if ($LASTEXITCODE -ne 0) { throw 'The tag did not resolve to a commit' }
-$run = ((gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha | Out-String | ConvertFrom-Json) | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha } | Select-Object -First 1).databaseId
+$raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
+if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
+$runs = @($raw | ConvertFrom-Json | Where-Object { $_.headBranch -eq 'v1.25.1-fork.1' -and $_.headSha -eq $sha })
+if ($runs.Count -ne 1) { throw "Expected one run for the tag and its commit, found $($runs.Count)" }
+$run = $runs[0].databaseId
 gh run watch $run --repo utkarshq/phoneagent --exit-status
 if ($LASTEXITCODE -ne 0) { throw 'The release run failed' }
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json name,isPrerelease,isDraft,assets --jq '{name, isPrerelease, isDraft, assets: [.assets[].name]}'
 if ($LASTEXITCODE -ne 0) { throw 'gh release view failed' }
 gh release view v1.25.1-fork.1 --repo utkarshq/phoneagent --json body --jq .body
+if ($LASTEXITCODE -ne 0) { throw 'Reading the release body failed' }
 $bash = "$env:LOCALAPPDATA\hermes\git\bin\bash.exe"
 $dir = (Join-Path $env:TEMP "opencode\phoneagent-release-v1.25.1-fork.1-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
 New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
 gh release download v1.25.1-fork.1 --repo utkarshq/phoneagent -D $dir
 if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
-Push-Location $dir
+Push-Location -LiteralPath $dir -ErrorAction Stop
 & $bash -c 'sha256sum -c SHA256SUMS.txt'
 $sums = $LASTEXITCODE
 Pop-Location
@@ -6719,23 +6719,51 @@ The orchestrator runs this task. The Google visual verifier judges the screensho
 
 - [ ] **Step 1: Smoke-test the release APK**
 
+Start the emulator yourself, as Task 9 does, and check it with IC1 before anything runs on it. IC1 stops on any failed command, and never uninstalls from an emulator that you did not start for this test:
+
+```powershell
+$avd = 'PocketPalLoyalApi36'
+$port = 5554
+$package = 'io.github.utkarshq.phoneagent'
+$serial = "emulator-$port"
+$stamp = Get-Date -Format yyyyMMdd-HHmmss
+$name = @(adb -s $serial emu avd name)
+if ($LASTEXITCODE -ne 0) { throw 'adb emu avd name failed' }
+if ($name[0].Trim() -ne $avd) { throw "The emulator is '$($name[0])', not ${avd}: stop" }
+$listed = @(adb -s $serial shell pm list packages $package)
+if ($LASTEXITCODE -ne 0) { throw 'adb shell pm list packages failed' }
+if (@($listed | ForEach-Object { $_.Trim() }) -contains "package:$package") {
+  adb -s $serial uninstall $package
+  if ($LASTEXITCODE -ne 0) { throw 'adb uninstall failed' }
+  $listed = @(adb -s $serial shell pm list packages $package)
+  if ($LASTEXITCODE -ne 0) { throw 'adb shell pm list packages failed' }
+  if (@($listed | ForEach-Object { $_.Trim() }) -contains "package:$package") { throw 'The package is still installed' }
+}
+$ic1 = "AVD $($name[0].Trim()); no line package:$package; $stamp"
+$ic1
+```
+
+Then run the smoke test (`$dir` is the folder of Step 11; use a new `$out` for every attempt):
+
 ```powershell
 $kit = "$env:USERPROFILE\.copilot\session-state\7de3e44c-eb2b-447f-8b66-d8eed0bb2491\files\pocketpal-emulator-test"
 $env:ANDROID_AVD_HOME = "$kit\avd"
 $env:ANDROID_USER_HOME = "$kit\android-user"
 $apk = Join-Path ($dir -replace '/', '\') 'phoneagent-1.25.1-fork.1-arm64-v8a.apk'
-$out = Join-Path $env:TEMP "opencode\phoneagent-smoke-v1.25.1-fork.1-$(Get-Date -Format yyyyMMdd-HHmmss)"
-powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk $apk -Avd PocketPalLoyalApi36 -CheckServices -Screenshots -OutDir $out
-"smoke test exit code: $LASTEXITCODE"
+$out = Join-Path $env:TEMP "opencode\phoneagent-smoke-v1.25.1-fork.1-$stamp"
+powershell -NoProfile -File fork/scripts/emulator-smoke.ps1 -Apk $apk -Avd $avd -Port $port -Package $package -CheckServices -Screenshots -OutDir $out
+$smoke = $LASTEXITCODE
+"smoke test exit code: $smoke"
+if ($smoke -ne 0) { throw "The smoke test failed with exit code $smoke" }
 ```
 
-Around the run (`$dir` is the folder of Step 11; use a new `$out` for every attempt):
+Around the run:
 
-- IC1, before the smoke test, with the emulator running: `adb -s emulator-<port> shell pm list packages io.github.utkarshq.phoneagent` must print nothing. If it prints the package, uninstall it by hand and check again.
+- IC1 (above), before the smoke test: the AVD's name must be the one you started, and `adb -s emulator-<port> shell pm list packages <package>` must exit with code 0 and print no line equal to `package:<package>`, where `<package>` is the value you pass as `-Package`. The passing attempt keeps the `$ic1` line as its clean-install evidence.
 - IC2, when you read the output: accept the `-CheckServices` result only if the line `Passed: feedback fails gracefully:` ends with `App verification failed. Feedback submission is only available for official builds from Google Play Store.`
 - IC3, between attempts: give every attempt a new `-OutDir`, or wait 30 seconds after a run that shut the emulator down.
 
-Expected: `Device: emulator-5554, AVD PocketPalLoyalApi36, API level 36`, `Passed: cold start 1 with no network`, `Passed: cold start 2 with no network`, four `Saved ... .png` lines, the two service checks from Task 9 Step 10, and `Smoke test passed.` Keep the full output and `$out\device.txt` for Step 7. If the kit is gone, use `PhoneAgentApi36` as in Task 9; the `Device:` line then names that AVD. If the service checks stop with "Inconclusive", rerun with `-Screenshots` only and record the inconclusive result; Task 9's run and the services audit cover that row. A failure in the cold starts blocks the archive in Step 3 and follows the escalation rules.
+Expected: `Device: emulator-5554, AVD PocketPalLoyalApi36, API level 36`, `Passed: cold start 1 with no network`, `Passed: cold start 2 with no network`, four `Saved ... .png` lines, the two service checks from Task 9 Step 10 (with IC2 met), and `Smoke test passed.` with exit code `0`. Keep the full output, `$ic1`, and `$out\device.txt` for Step 7. If the kit is gone, use `PhoneAgentApi36` as in Task 9; the `Device:` line then names that AVD. A run whose service checks stop with "Inconclusive" is not a passing attempt, and its screenshots are not evidence: record the inconclusive result, then run again with a new `$out`, IC1 again, and `-Screenshots` only, without `-CheckServices`; Task 9's run and the services audit cover that row. The passing attempt is the run that ends with `Smoke test passed.` and exit code `0`; Steps 2 and 5 use only its folder. A failure in the cold starts blocks the archive in Step 3 and follows the escalation rules.
 
 - [ ] **Step 2: Visual verification (Google model)**
 
@@ -6788,7 +6816,10 @@ Expected: `git status --porcelain` prints nothing (stop if it does); `1 file cha
 - [ ] **Step 5: Close-out branch with screenshots, handoff, and status**
 
 ```powershell
-git switch -c feature/PA-FND-013-close-out origin/app
+git fetch origin
+if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
+git switch -c feature/PA-FND-013-close-out refs/remotes/origin/app
+if ($LASTEXITCODE -ne 0) { throw 'git switch failed: stop, nothing was copied' }
 $shots = 'fork/docs/screenshots/v1.25.1-fork.1'
 New-Item -ItemType Directory -Force $shots | Out-Null
 $out = '<the passing attempt''s folder from Step 1>'
@@ -6813,13 +6844,13 @@ Append to `fork/docs/device-testing.md`:
 | PocketPal AI license | [notices-2.png](screenshots/v1.25.1-fork.1/notices-2.png) |
 ```
 
-Write `fork/handoffs/active/PA-UP-001-app-check.md`, filling in the two hashes and the date from Step 4. Fill the two verification placeholders only from recorded results, quoting them: the control's crash line from the PA-FND-009 pull request body, and the cold starts and feedback result from Step 1's output. Where a result was inconclusive, say so; where none was recorded, delete the line instead of describing a check that did not run.
+Write `fork/handoffs/active/PA-UP-001-app-check.md`, filling in the two hashes and the date from Step 4. Fill the two verification placeholders only from recorded results, quoting them: the control's crash line from the PA-FND-009 pull request body, and the cold starts and feedback result from Step 1's output. Where a result was inconclusive, say so; where none was recorded, delete the line instead of describing a check that did not run. Report the Jest result as it was on the branch: on Windows, 10 upstream suites fail for platform reasons, so write the actual result, and state any Linux comparison evidence separately and labeled as such, never as a result of the branch.
 
 ````markdown
 # PA-UP-001: Offer the App Check hook to PocketPal AI
 
 - **From and to:** the orchestrator to the owner, then to the session the owner asks to open the pull request.
-- **State:** branch `upstream/app-check-without-firebase` holds commit `<commit>` on top of upstream `main` at `<main commit>`: the `MainApplication.kt` hook from `fork/DELTA.md`, 7 added lines. `corepack yarn lint`, `corepack yarn typecheck`, and `corepack yarn test` passed on it on `<date>`.
+- **State:** branch `upstream/app-check-without-firebase` holds commit `<commit>` on top of upstream `main` at `<main commit>`: the `MainApplication.kt` hook from `fork/DELTA.md`, 7 added lines. `corepack yarn lint` and `corepack yarn typecheck` passed on it on `<date>`. Jest: `<the actual result on the branch; Linux comparison evidence, if any, on its own line and labeled as comparison>`.
 - **Next:**
   1. The owner reads the draft below and approves, edits, or declines it.
   2. Run `git fetch upstream` and compare `git rev-parse upstream/main` with `<main commit>`. If upstream `main` has moved, sync the fork's `main` ([steps 1–4](../../docs/maintaining.md#sync-with-upstream)), then run `git switch -c upstream/app-check-without-firebase-<yyyymmdd> origin/main` and `git cherry-pick <commit>`. Never force-push the existing branch.
@@ -6843,7 +6874,7 @@ Title: `fix(android): skip App Check when the default Firebase app is missing`
 
 ## Verification
 
-- `yarn lint`, `yarn typecheck`, and `yarn test` pass on this branch.
+- `yarn lint` and `yarn typecheck` pass on this branch. Jest: <the actual result on the branch; any Linux comparison evidence stated separately and labeled as such>.
 - The same lines ship in the PhoneAgent fork (https://github.com/utkarshq/phoneagent), which builds without `google-services.json`. On an Android 16 (API 36) emulator:
   - The fork's release build from before this change crashed at startup: `<crash line from the PA-FND-009 pull request>`.
   - With this change: <cold starts and feedback result from the release smoke test>.
@@ -6855,11 +6886,10 @@ Title: `fix(android): skip App Check when the default Firebase app is missing`
 In `fork/STATUS.md`:
 
 - Set PA-FND-012 and PA-FND-013 to `done`, with blockers `none`, and fill in the branch names.
-- Add these rows:
+- Keep the existing `PA-AGT-001` row (`done`, added by pull request #14). Add this row:
 
 ```markdown
 | PA-UP-001 | Offer the App Check hook to PocketPal AI | Orchestrator | `upstream/app-check-without-firebase` | blocked | Owner approves opening the upstream pull request |
-| PA-AGT-001 | PRD for sub-project B, the phone agent | Orchestrator | | todo | none |
 ```
 
 - Append:
@@ -6872,7 +6902,7 @@ Only the owner does these; agents never do.
 | Action | When | How |
 |---|---|---|
 | Approve each `release` deployment | Every release | [Release](docs/maintaining.md#release) |
-| Back up the release key and run the key backup drill | Before the first stable release | [Key backup drill](docs/maintaining.md#key-backup-drill) |
+| Back up the release key, run the key backup drill on the backup, and retire the working copy | Now (WF-H1); the drill repeats before the first stable release | [Retire the working copy](docs/maintaining.md#retire-the-working-copy) |
 | Choose the final name and icon | Before the first stable release | [Brand gate](docs/maintaining.md#brand-gate) |
 | Approve, edit, or decline the upstream App Check pull request | Any time | [PA-UP-001](handoffs/active/PA-UP-001-app-check.md) |
 | Test Loyal 6GB on the Galaxy Tab S9+ (sub-project D) | Next | [Galaxy Tab S9+](docs/device-testing.md#galaxy-tab-s9-loyal-6gb-owner) |
@@ -6953,16 +6983,34 @@ A criterion that does not hold stops the close-out: fix it through its own pull 
 
 - [ ] **Step 7: Commit, pull request, review, and merge**
 
+Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and look at each screenshot for a user name or a path. The block below stops at the first failure and pushes last, after the staged list, the redaction, and the commit's author are checked:
+
 ```powershell
 node fork/scripts/test.mjs
-git add fork
+if ($LASTEXITCODE -ne 0) { throw 'fork tests failed' }
+$files = @('fork/STATUS.md', 'fork/docs/device-testing.md', 'fork/handoffs/active/PA-UP-001-app-check.md') + (@('launcher.png', 'app-info.png', 'notices-1.png', 'notices-2.png') | ForEach-Object { "fork/docs/screenshots/v1.25.1-fork.1/$_" })
+git add -- $files
+if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
+$staged = @(git diff --cached --name-only)
+if ($LASTEXITCODE -ne 0) { throw 'git diff failed' }
+$unexpected = @($staged | Where-Object { $files -notcontains $_ })
+if ($unexpected.Count -gt 0) { throw "Unexpected staged files: $unexpected" }
+git grep --cached -n -i -F -e $env:USERNAME -e $env:COMPUTERNAME -- fork
+if ($LASTEXITCODE -ne 1) { throw 'A staged file names the user or the machine, or git grep failed' }
+git grep --cached -n -E '[A-Za-z]:\\+Users' -- fork
+if ($LASTEXITCODE -ne 1) { throw 'A staged file holds an absolute local path, or git grep failed' }
+$noreply = '<[^>]+@users\.noreply\.github\.com>'
+if ((git var GIT_AUTHOR_IDENT) -notmatch $noreply -or (git var GIT_COMMITTER_IDENT) -notmatch $noreply) { throw 'The author or committer address is not a GitHub noreply address' }
 git commit -m "docs(fork): record the first prerelease, owner actions, and the upstream App Check handoff"
+if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
 node fork/scripts/check-delta.mjs
+if ($LASTEXITCODE -ne 0) { throw 'the delta guard failed' }
 git push -u origin HEAD
+if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
 ```
 
-Before you publish anything, remove the local user name and every absolute local path from the Step 1 output and `device.txt`, and check that the close-out commit's author address is a GitHub noreply address. Open the pull request with the Step 6 evidence, the Step 1 output and `device.txt` as redacted, the visual verdict table, and the screenshots embedded from `https://github.com/utkarshq/phoneagent/blob/<commit>/fork/docs/screenshots/v1.25.1-fork.1/<file>.png?raw=true`, and with a `Pending` block `Task 13`. `apk` skips its build, because every changed file is on the skip list. The GPT reviewer checks the evidence against spec §7 and reviews `git diff origin/app...<reviewed commit>`. Fix CRITICAL and HIGH findings, then record the review (execution protocol step 7) and run `powershell -NoProfile -File "$env:TEMP\opencode\check-review-records.ps1" -Number <number>`, which must print `ok` for PA-FND-013. Only then merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
+Open the pull request with the Step 6 evidence, the Step 1 output and `device.txt` as redacted, the visual verdict table, and the screenshots embedded from `https://github.com/utkarshq/phoneagent/blob/<commit>/fork/docs/screenshots/v1.25.1-fork.1/<file>.png?raw=true`, and with a `Pending` block `Task 13`. `apk` skips its build, because every changed file is on the skip list. The GPT reviewer checks the evidence against spec §7 and reviews `git diff origin/app...<reviewed commit>`. Fix CRITICAL and HIGH findings, then record the review (execution protocol step 7) and run `powershell -NoProfile -File "$env:TEMP\opencode\check-review-records.ps1" -Number <number>`, whose exit code must be `0` and which must print `ok` for PA-FND-013. Only then merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`.
 
 - [ ] **Step 8: Report to the owner**
 
-Report: each exit criterion with its evidence link; the release URL and the certificate fingerprint; the upstream watch runs from Task 11; the owner actions from `fork/STATUS.md`; and the defaults chosen without the owner, such as the MIT statement for the fork's own files in `fork/NOTICE.md`. The next work is PA-AGT-001: the PRD for sub-project B, written with the `create-prd` skill before any design.
+Report: each exit criterion with its evidence link; the release URL and the certificate fingerprint; the upstream watch runs from Task 11; the owner actions from `fork/STATUS.md`; and the defaults chosen without the owner, such as the MIT statement for the fork's own files in `fork/NOTICE.md`.

@@ -27,7 +27,8 @@ One RSA-4096 key in a PKCS#12 keystore, alias `phoneagent`, valid for 10,000 day
 
 The whole-branch review found that the development account could reach the key in two ways: through the working copy on the owner's PC, where every process of that Windows user can decrypt the password, and through a token that can approve deployments. The decision stays, with these changes:
 
-- The working copy is retired. Once the drill has proven the owner's backup, the owner deletes the keystore and its password from the PC, and only CI signs releases.
-- Agents work with a credential that can neither approve a deployment nor change the environment, its secrets, the variable, or the rulesets.
+- The working copy is to be retired: once the key backup drill has proven the owner's backup, the owner deletes it. Until then, and until the next point holds, no install or build runs on the development account.
+- Agents are to work with a credential that can neither approve a deployment nor change the environment, its secrets, the variable, or the rulesets, and the owner's own credential is to leave the development account. Until then, agents create no tag and change none of those settings.
 - The owner checks the run's commit and the certificate fingerprint before approving.
 - The release guard requires one certificate across releases: the fingerprint in `.github/README.md` must equal `RELEASE_CERT_SHA256` and the fingerprint at every other published release.
+- The owner's signed-in browser session on the development PC remains a risk. The owner either accepts it or moves builds and agents to a separate Windows account or VM.
