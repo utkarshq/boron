@@ -18,4 +18,6 @@ Work board for the PhoneAgent fork: one row per work ID. States: `todo`, `in pro
 | PA-FND-012 | Signing key, release environment, first prerelease | Orchestrator | `feature/PA-FND-012-release-key` | in progress | Owner approves the `release` deployment of `v1.25.1-fork.1` |
 | PA-FND-013 | Emulator smoke test, archive, close-out | Orchestrator | | todo | |
 | PA-FND-014 | Emulator smoke test fixes | Builder: Gradle, CI, shell | `feature/PA-FND-014-smoke-fixes` | done | none |
+| PA-FND-015 | Hardening after the whole-branch review | Orchestrator | `feature/PA-FND-015-hardening` | done | none |
+| PA-FND-016 | Hardening that needs the emulator, a JDK, or Gradle | Orchestrator | | todo | Owner action 3 of PR #15 (agent credential); S5 and S6 also owner actions 1 and 2 |
 | PA-AGT-001 | PRD for sub-project B, the phone agent | Orchestrator | `feature/PA-AGT-001-prd` | done | none |
