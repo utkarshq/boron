@@ -296,6 +296,7 @@ jobs:
           keystore="$RUNNER_TEMP/release.p12"
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_B64
           mkdir -p "$RUNNER_TEMP/dist"
           bash fork/scripts/sign-apk.sh --in "$RUNNER_TEMP/unsigned/app-prod-release-unsigned.apk" \
             --out "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" --keystore "$keystore"

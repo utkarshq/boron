@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, existsSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync, chmodSync, existsSync} from 'node:fs';
 import {join, delimiter} from 'node:path';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
@@ -48,3 +48,48 @@ test('verify-apk prints one error line and exits 1 when aapt or unzip fails', op
 }));
 test('sign-apk checks the alignment of the signed file and removes it on failure', opts, () => fixture(({sign, output}) => { rejected(sign({FAIL_ALIGN: '1'}), '::error::'); assert.equal(existsSync(output), false); }));
 test('sign-apk signs and reports the output', opts, () => fixture(({sign}) => { const r = sign({}); assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Signed:/); }));
+
+test("the release job's Sign step clears the encoded keystore before signing", opts, () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/fork-apk.yml'), 'utf8');
+  const release = workflow.split(/^  release:\s*$/m)[1];
+  assert.ok(release, 'release job must exist');
+  const step = release.split(/^      - name: Sign\s*$/m)[1]?.split(/^      - /m)[0];
+  assert.ok(step, 'Sign step must exist');
+  const body = step.match(/^        run: \|\r?\n((?: {10}.*(?:\r?\n|$)|[ \t]*\r?\n)*)/m)?.[1];
+  assert.ok(body, 'Sign step must have a run body');
+
+  const dir = mkdtempSync(join(tmpdir(), 'phoneagent-sign-step-'));
+  try {
+    const tools = join(dir, 'tools');
+    const scripts = join(dir, 'fork', 'scripts');
+    mkdirSync(tools); mkdirSync(join(tools, 'lib')); mkdirSync(scripts, {recursive: true});
+    mkdirSync(join(dir, 'unsigned'));
+    writeFileSync(join(dir, 'unsigned', 'app-prod-release-unsigned.apk'), 'dummy apk');
+    copyFileSync(join(repoRoot, 'fork/scripts/sign-apk.sh'), join(scripts, 'sign-apk.sh'));
+    const stub = (name, text) => {
+      const path = join(tools, name);
+      writeFileSync(path, '#!/usr/bin/env bash\nset -e\n' + text + '\n');
+      chmodSync(path, 0o755);
+    };
+    stub('zipalign', 'if [[ "$1" != -c ]]; then cp "${@: -2:1}" "${@: -1}"; fi');
+    stub('java', 'env >> "$JAVA_ENV"\nif [[ "$*" == *" sign "* ]]; then\n  input=${@: -1}\n  while [[ $# -gt 0 ]]; do\n    if [[ "$1" == --out ]]; then shift; cp "$input" "$1"; break; fi\n    shift\n  done\nfi');
+    const script = join(dir, 'step.sh');
+    writeFileSync(script, body.replace(/^ {10}/gm, ''));
+    const posix = path => path.replaceAll('\\', '/');
+    const env = {
+      PATH: tools + delimiter + process.env.PATH,
+      STUB_DIR: posix(tools), ANDROID_BUILD_TOOLS: posix(tools),
+      JAVA_ENV: posix(join(dir, 'java-env.txt')), RUNNER_TEMP: posix(dir),
+      VERSION_NAME: '1.0-test', RELEASE_KEYSTORE_PASSWORD: 'dummy-password',
+      RELEASE_KEYSTORE_B64: Buffer.from('dummy-key').toString('base64'),
+    };
+    if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+    const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', 'export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; source "$1"', '--', posix(script)], {cwd: dir, env, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const recorded = readFileSync(join(dir, 'java-env.txt'), 'utf8');
+    assert.equal((recorded.match(/^RELEASE_KEYSTORE_PASSWORD=dummy-password$/gm) || []).length, 2);
+    assert.equal(/^RELEASE_KEYSTORE_B64=/m.test(recorded), false, 'java must not inherit RELEASE_KEYSTORE_B64');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
