@@ -102,6 +102,21 @@ test('sign-apk reports a failed signature verification and deletes the output', 
 }));
 test('sign-apk signs and reports the output', opts, () => fixture(({sign}) => { const r = sign({}); assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Signed:/); }));
 
+test('release Sign, Check, and Publish use the same Boron APK filename', () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/fork-apk.yml'), 'utf8');
+  const release = workflow.split(/^  release:\s*$/m)[1];
+  assert.ok(release, 'release job must exist');
+  const filename = 'boron-$VERSION_NAME-arm64-v8a.apk';
+  for (const [stepName, expected] of [
+    ['Sign', `--out "$RUNNER_TEMP/dist/${filename}"`],
+    ['Check the signed APK', `--apk "$RUNNER_TEMP/dist/${filename}"`],
+    ['Publish the prerelease', `apk="${filename}"`],
+  ]) {
+    const step = release.split(`      - name: ${stepName}\n`)[1]?.split(/^      - /m)[0];
+    assert.ok(step?.includes(expected), `${stepName} must use ${expected}`);
+  }
+});
+
 test("the release job's Sign step clears the encoded keystore before signing", opts, () => {
   const workflow = readFileSync(join(repoRoot, '.github/workflows/fork-apk.yml'), 'utf8');
   const release = workflow.split(/^  release:\s*$/m)[1];
