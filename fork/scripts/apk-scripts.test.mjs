@@ -141,6 +141,7 @@ test("the release job's Sign step clears the encoded keystore before signing", o
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
     const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', 'export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; source "$1"', '--', posix(script)], {cwd: dir, env, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(dir, 'dist', 'boron-1.0-test-arm64-v8a.apk')), true);
     assert.equal(readFileSync(join(dir, 'copied-key'), 'utf8'), 'dummy-key');
     const recorded = readFileSync(join(dir, 'java-env.txt'), 'utf8');
     assert.equal((recorded.match(/^RELEASE_KEYSTORE_PASSWORD=dummy-password$/gm) || []).length, 2);
