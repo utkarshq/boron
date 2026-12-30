@@ -1,6 +1,6 @@
 # Privacy
 
-This notice covers Boron, an unofficial fork of PocketPal AI, as built from https://github.com/utkarshq/boron. The App Info screen links here.
+This notice covers Boron (formerly PhoneAgent), an unofficial fork of PocketPal AI, as built from https://github.com/utkarshq/boron. The App Info screen links here.
 
 Boron runs language models on your device. Your chats, models, and settings stay on the device, except when a feature below connects to a service, and except for the Android backup described below. Boron contains no analytics, advertising, or crash-reporting service, and its maintainer receives no data from the app.
 

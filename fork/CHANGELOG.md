@@ -1,6 +1,6 @@
 # Changelog
 
-Fork-only changes, newest release first. The release job publishes the section whose heading matches the release's versionName, so every release needs a section here before its tag. Upstream changes are in [PocketPal AI's releases](https://github.com/a-ghorbani/pocketpal-ai/releases).
+Fork-only changes, newest release first. The release job publishes the section whose heading matches the release's versionName, so every release needs a section here before its tag. At release, move the bullets under `## Unreleased` into the new `## <versionName>` section and remove the `## Unreleased` heading. Upstream changes are in [PocketPal AI's releases](https://github.com/a-ghorbani/pocketpal-ai/releases).
 
 ## Unreleased
 

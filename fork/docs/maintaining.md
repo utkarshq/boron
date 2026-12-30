@@ -169,7 +169,7 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    if ($tagged) { 'The version already has a tag: increment forkRevision' } else { 'No tag: keep forkRevision' }
    ```
 
-2. Write the release's bullets in the `## <versionName>` section at the top of `fork/CHANGELOG.md`. If the section exists, add the bullets there: a sync, or an earlier preparation, may have added it. Otherwise add the section. A version has exactly one section; the release tests fail on a second one. The release notes are that section plus a standard footer.
+2. Write the release's bullets in the `## <versionName>` section at the top of `fork/CHANGELOG.md`. If the section exists, add the bullets there: a sync, or an earlier preparation, may have added it. Otherwise add the section. Move the bullets under `## Unreleased` into that section and remove the `## Unreleased` heading. A version has exactly one section; the release tests fail on a second one. The release notes are that section plus a standard footer.
 3. Land both through a pull request. Then pin the commit that everything below uses, once, from that pull request's merge commit. A later merge into `app` does not change it, and the release guard still checks that the commit lies on the first-parent history of `app`:
 
    ```powershell
@@ -348,7 +348,7 @@ The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release
 
 ### Check a published release
 
-Use a new folder for every attempt, and check the exit code of every native command. These commands apply to releases after the rename; for an earlier release, use its original APK filename and the guard from its tag. Reading `RELEASE_CERT_SHA256` needs a credential that can read the repository's variables ([Tag](#tag) step 4):
+Use a new folder for every attempt, and check the exit code of every native command. These commands apply to releases after the rename. For an earlier release, use its original APK filename and run both `verify-apk.sh` and `emulator-smoke.ps1` from a detached worktree of that release's tag: both scripts read `fork/brand/brand.json` beside them. Reading `RELEASE_CERT_SHA256` needs a credential that can read the repository's variables ([Tag](#tag) step 4):
 
 ```powershell
 $dir = (Join-Path $env:TEMP "opencode\release-check-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
@@ -366,7 +366,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Reading RELEASE_CERT_SHA256 failed' }
 if ($LASTEXITCODE -ne 0) { throw "APK guard failed with exit code $LASTEXITCODE" }
 ```
 
-Expected: `sha256sum -c` prints `boron-<versionName>-arm64-v8a.apk: OK`, then `APK guard passed`. Then run the [emulator smoke test](device-testing.md#emulator-smoke-test) on the downloaded APK.
+Expected: `sha256sum -c` prints `boron-<versionName>-arm64-v8a.apk: OK`, then `APK guard passed`. Then run the [emulator smoke test](device-testing.md#emulator-smoke-test) on the downloaded APK. For an earlier release, run it from the detached worktree of that release's tag, as with the APK guard above.
 
 ### When a release fails
 
@@ -473,16 +473,16 @@ If every copy is lost, there is no recovery: Android installs updates only when 
 
 ### Retire the working copy
 
-The key was generated in the `phoneagent\release` folder under Windows local application data. The keystore lies there beside `password.dpapi`, which Windows encrypts for the current user. Every process of that Windows user can decrypt the password there, including builds and agents.
+The key was generated in `%LOCALAPPDATA%\phoneagent\release\`. The keystore lies there beside `password.dpapi`, which Windows encrypts for the current user. Every process of that Windows user can decrypt the password there, including builds and agents.
 
 Until the owner has deleted the working copy, and the owner's own credential (a `gh` login or token that can approve deployments or change the settings that protect the key) is no longer stored on that Windows account, no install, no Gradle or Metro build, and no newly downloaded tool runs on that account. CI on GitHub's runners is the gate. Tools that the lockfile already installed may run. Until the owner gives agents a credential that cannot approve a deployment or change what protects the key, agents create no tag and change no deployment, environment, secret, variable, or ruleset. The owner also decides what to do about the signed-in browser session on that PC, which can approve deployments: accept the risk, or move builds and agents to a separate Windows account or VM.
 
-If the working copy still exists, create the backup first. The owner does this alone, at the build PC's own screen, never through an agent, a remote session, or a screen share, and never while anything records the screen, such as a screen recorder or Windows Recall, because the password signs every release. Attach `phoneagent-release.p12` from that folder to a password manager entry. Then open a new PowerShell window and show the password in a message box; this block never writes it to the terminal, the clipboard, or a file, and its `finally` removes the variables even when a command fails:
+If the working copy still exists, create the backup first. The owner does this alone, at the build PC's own screen, never through an agent, a remote session, or a screen share, and never while anything records the screen, such as a screen recorder or Windows Recall, because the password signs every release. Attach `%LOCALAPPDATA%\phoneagent\release\phoneagent-release.p12` to a password manager entry. Then open a new PowerShell window and show the password in a message box; this block never writes it to the terminal, the clipboard, or a file, and its `finally` removes the variables even when a command fails:
 
 ```powershell
 try {
   Add-Type -AssemblyName System.Security, PresentationFramework
-  $bytes = [IO.File]::ReadAllBytes((Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'phoneagent\release\password.dpapi'))
+  $bytes = [IO.File]::ReadAllBytes("$env:LOCALAPPDATA\phoneagent\release\password.dpapi")
   $password = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser'))
   [void][Windows.MessageBox]::Show(($password -replace '(.{4})(?!$)', '$1 '), 'Boron release password')
 } finally {
@@ -495,7 +495,7 @@ The window shows the 32 characters in groups of four. Type them into the passwor
 Once the drill has proven the backup, as defined above, the owner deletes the keystore and `password.dpapi` from that folder and from every other copy of that folder, such as a copy of the Windows profile, a synced folder, or a disk image. The password manager entry is the backup and stays. Afterwards only CI signs releases, and rehearsals use throwaway keys. This command shows that the folder holds neither file; the owner runs it, and agents never open that folder:
 
 ```powershell
-foreach ($name in 'phoneagent-release.p12', 'password.dpapi') { "$name present: $(Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "phoneagent\release\$name"))" }
+foreach ($name in 'phoneagent-release.p12', 'password.dpapi') { "$name present: $(Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "phoneagent\release\$name"))" }
 ```
 
 Expected: `present: False` twice.

@@ -79,7 +79,7 @@ No model family approves work written by its own family.
 - Change the package ID `io.github.utkarshq.phoneagent`.
 - Move or delete tags matching `v*`.
 - Set `PLUS_STORE_GATE` in fork builds.
-- Read, list, or copy anything under the `phoneagent` folder in Windows local application data. It holds the release key's working copy until the owner retires it.
+- Read, list, or copy anything under `%LOCALAPPDATA%\phoneagent\`. It holds the release key's working copy until the owner retires it.
 - Work with a credential that can approve deployments or change the repository's administration, environments, secrets, or variables. Stop and tell the owner instead. Until the owner has retired the release key's working copy and removed their own credential from this Windows account, also run no install, no Gradle or Metro build, and no newly downloaded tool here, and create no tag: [Retire the working copy](docs/maintaining.md#retire-the-working-copy) states the rule, and CI is the gate.
 - Publish a local user name, a machine name, or an absolute local path: not in a file, a commit message, a pull request, a review record, or a screenshot.
 - Commit with an author address that is not a GitHub noreply address. Before the first commit of a session, check that `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` both show a `@users.noreply.github.com` address.
