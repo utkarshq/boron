@@ -1,4 +1,4 @@
-# Building PhoneAgent
+# Building Boron
 
 CI builds every release from source (`.github/workflows/fork-apk.yml`). Build locally to debug, or to check a change before you push it.
 

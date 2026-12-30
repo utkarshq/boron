@@ -1,6 +1,7 @@
 # ADR 0005: Codename and permanent package ID
 
 - Status: Accepted, 2026-12-27
+- App-name decision superseded by [ADR 0008](0008-app-name-boron.md); the package ID decision remains in force.
 - Decision D5 of the [foundation spec](../specs/2026-12-27-fork-foundation-design.md)
 
 ## Context

@@ -1,10 +1,10 @@
-# PhoneAgent fork: agent rules
+# Boron fork: agent rules
 
 Read this file before any work on the fork. It overrides the root `AGENTS.md` where they differ. Follow the root file for anything sent upstream.
 
 ## The repository
 
-- `utkarshq/phoneagent` is an unofficial public fork of `a-ghorbani/pocketpal-ai`, released as PhoneAgent.
+- `utkarshq/boron` is an unofficial public fork of `a-ghorbani/pocketpal-ai`, released as Boron.
 - `main` mirrors upstream exactly. `app` is the default branch and the product.
 - Specs: `fork/docs/specs/`. Plans: `fork/docs/plans/`. Decisions: `fork/docs/decisions/`.
 - Work board: `fork/STATUS.md`. Open cross-session contracts: `fork/handoffs/active/`.
@@ -25,7 +25,7 @@ Read this file before any work on the fork. It overrides the root `AGENTS.md` wh
 - Work IDs are `PA-<TRACK>-<NNN>`; `FND` is the foundation track. Branch from `refs/remotes/origin/app` as `feature/PA-<TRACK>-<NNN>-<slug>`.
 - Name a remote branch by its full ref name (`refs/remotes/origin/app`, `refs/remotes/origin/main`, `refs/remotes/upstream/main`), or by a commit ID resolved from it. A tag or a local branch with the short name would replace it, and `fork/rules.test.mjs` fails on the short names in the guides.
 - Every change reaches `app` through a pull request merged with a merge commit. Never squash, rebase, or force-push.
-- Never push to `main`. It changes only through `gh repo sync utkarshq/phoneagent --branch main`, never with `--force`.
+- Never push to `main`. It changes only through `gh repo sync utkarshq/boron --branch main`, never with `--force`.
 - Upstream syncs use a `sync/<upstream-version>` branch and the procedure in `fork/docs/maintaining.md`.
 - Contributions to upstream branch from `main` as `upstream/<slug>` and follow the root `AGENTS.md`. The owner approves each one before anyone opens it.
 
@@ -79,7 +79,7 @@ No model family approves work written by its own family.
 - Change the package ID `io.github.utkarshq.phoneagent`.
 - Move or delete tags matching `v*`.
 - Set `PLUS_STORE_GATE` in fork builds.
-- Read, list, or copy anything under `%LOCALAPPDATA%\phoneagent\`. It holds the release key's working copy until the owner retires it.
+- Read, list, or copy anything under the `phoneagent` folder in Windows local application data. It holds the release key's working copy until the owner retires it.
 - Work with a credential that can approve deployments or change the repository's administration, environments, secrets, or variables. Stop and tell the owner instead. Until the owner has retired the release key's working copy and removed their own credential from this Windows account, also run no install, no Gradle or Metro build, and no newly downloaded tool here, and create no tag: [Retire the working copy](docs/maintaining.md#retire-the-working-copy) states the rule, and CI is the gate.
 - Publish a local user name, a machine name, or an absolute local path: not in a file, a commit message, a pull request, a review record, or a screenshot.
 - Commit with an author address that is not a GitHub noreply address. Before the first commit of a session, check that `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` both show a `@users.noreply.github.com` address.
