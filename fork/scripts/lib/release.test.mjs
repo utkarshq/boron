@@ -159,7 +159,7 @@ test('the release guard accepts a displayName only if loadBrand accepts it', () 
     mkdirSync(join(dir, 'brand'));
     const invalidAscii = Array.from({length: 128}, (_, code) => String.fromCharCode(code))
       .filter(character => !/^[A-Za-z0-9 ._:/-]$/.test(character));
-    for (const name of ['PhoneAgent 1._:/-', 'ABC xyz 123', '', 'bad\nname', '\u00e9', ...invalidAscii, 42, null, {}]) {
+    for (const name of ['Boron 1._:/-', 'ABC xyz 123', '', 'bad\nname', '\u00e9', ...invalidAscii, 42, null, {}]) {
       writeFileSync(join(dir, 'brand/brand.json'), JSON.stringify({...brand, displayName: name}));
       const errorOf = fn => {
         try {
@@ -251,9 +251,9 @@ test('with two tags outstanding, the one that publishes second must have the hig
 });
 
 test('releaseNotes appends the standard footer', () => {
-  const notes = releaseNotes({section: '- Second.', version, certSha256: cert, displayName: 'PhoneAgent'});
+  const notes = releaseNotes({section: '- Second.', version, certSha256: cert, displayName: 'Boron'});
   assert.ok(notes.startsWith('- Second.\n\n---\n'));
-  assert.match(notes, /Unofficial build: PhoneAgent is a fork of \[PocketPal AI\]/);
+  assert.match(notes, /Unofficial build: Boron is a fork of \[PocketPal AI\]/);
   assert.match(notes, /- Upstream base: PocketPal AI 1\.25\.1/);
   assert.match(notes, /- versionCode: 16302/);
   assert.ok(notes.includes(`- Signing certificate SHA-256: \`${cert}\``));
@@ -262,6 +262,6 @@ test('releaseNotes appends the standard footer', () => {
 
 test('releaseNotes rejects a malformed certificate fingerprint', () => {
   for (const certSha256 of ['', 'AB'.repeat(32), 'ab:cd', undefined]) {
-    assert.throws(() => releaseNotes({section: '- x', version, certSha256, displayName: 'PhoneAgent'}), /64 lowercase hex/);
+    assert.throws(() => releaseNotes({section: '- x', version, certSha256, displayName: 'Boron'}), /64 lowercase hex/);
   }
 });

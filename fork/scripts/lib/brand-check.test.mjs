@@ -10,7 +10,7 @@ import {
 } from './brand-check.mjs';
 
 const brand = {
-  displayName: 'PhoneAgent',
+  displayName: 'Boron',
   repoUrl: 'https://example.com/repo',
   privacyUrl: 'https://example.com/privacy',
   termsUrl: 'https://example.com/terms',
@@ -126,7 +126,7 @@ test('checkSourceMentions checks what is left of a line after its classified lit
 
 test('checkAndroidLabel compares the launcher label with the display name', () => {
   const xml = name => `<resources><string name="app_name">${name}</string></resources>`;
-  assert.deepEqual(checkAndroidLabel({stringsXml: xml('PhoneAgent'), brand}), []);
+  assert.deepEqual(checkAndroidLabel({stringsXml: xml('Boron'), brand}), []);
   assert.match(checkAndroidLabel({stringsXml: xml('PocketPal'), brand})[0], /sets app_name to PocketPal/);
   assert.match(checkAndroidLabel({stringsXml: null, brand})[0], /must define app_name/);
 });

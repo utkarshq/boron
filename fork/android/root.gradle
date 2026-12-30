@@ -1,4 +1,4 @@
-// PhoneAgent fork: root-project overrides, applied by the last line of android/build.gradle.
+// Boron fork: root-project overrides, applied by the last line of android/build.gradle.
 // Pin every Android library subproject to the app's NDK, so CI uses the NDK preinstalled on the runner.
 subprojects { library ->
     library.pluginManager.withPlugin("com.android.library") {
