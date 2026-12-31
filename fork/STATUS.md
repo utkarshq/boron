@@ -1,6 +1,6 @@
 # Status
 
-Work board for the PhoneAgent fork: one row per work ID. States: `todo`, `in progress`, `in review`, `done`, `blocked`. Update the row in the same pull request as the work.
+Work board for the Boron fork: one row per work ID. States: `todo`, `in progress`, `in review`, `done`, `blocked`. Update the row in the same pull request as the work.
 
 | ID | Work | Owner (role) | Branch | State | Blockers |
 |---|---|---|---|---|---|
@@ -22,6 +22,7 @@ Work board for the PhoneAgent fork: one row per work ID. States: `todo`, `in pro
 | PA-FND-016 | Hardening that needs the emulator, a JDK, or Gradle | Orchestrator | | todo | S5 and S6: owner actions 1 and 2 of PR #15, then the owner's decision on local builds. Owner action 3, an agent credential, was declined on 2026-12-29 |
 | PA-UP-001 | Offer the App Check hook to PocketPal AI | Orchestrator | `upstream/app-check-without-firebase` | blocked | Owner approves opening the upstream pull request |
 | PA-AGT-001 | PRD for sub-project B, the phone agent | Orchestrator | `feature/PA-AGT-001-prd` | done | none |
+| PA-FND-018 | Rename the app to Boron | Builder: Gradle, CI, shell | `feature/PA-FND-018-boron-rename` | in review | none |
 
 ## Owner actions
 
@@ -31,9 +32,9 @@ Only the owner does or decides these.
 |---|---|---|
 | Approve each `release` deployment | Every release | [Release](docs/maintaining.md#release) |
 | Back up the release key, run the key backup drill on the backup, then delete the working copy | Now; the drill repeats before the first stable release | [Retire the working copy](docs/maintaining.md#retire-the-working-copy) |
-| Choose the final name and icon | Before the first stable release | [Brand gate](docs/maintaining.md#brand-gate) |
+| Choose the final icon | Before the first stable release | [Brand gate](docs/maintaining.md#brand-gate) |
 | Approve, edit, or decline the upstream App Check pull request | Any time | [PA-UP-001](handoffs/active/PA-UP-001-app-check.md) |
 | Answer the open questions of the phone agent PRD | Before the phone agent's first build | [PRD 7.4](docs/prd/PRD-phone-agent.md#74-assumptions-and-open-questions) |
 | Test Loyal 6GB on the Galaxy Tab S9+ (sub-project D) | Next | [Galaxy Tab S9+](docs/device-testing.md#galaxy-tab-s9-loyal-6gb-owner) |
 | Record a small-model baseline on the Pixel 10a (sub-project D) | Next | [Pixel 10a](docs/device-testing.md#pixel-10a-small-model-baseline-owner) |
-| Save what you want to keep from PocketPal Loyal: export chats as JSON, save attached images separately, export each Pal on its own, and check every file. Then import your models into PhoneAgent and uninstall PocketPal Loyal (`com.pocketpalai.loyal`) | After the Tab S9+ test passes | [Install a release](docs/device-testing.md#install-a-release-on-a-device) |
+| Save what you want to keep from PocketPal Loyal: export chats as JSON, save attached images separately, export each Pal on its own, and check every file. Then import your models into Boron and uninstall PocketPal Loyal (`com.pocketpalai.loyal`) | After the Tab S9+ test passes | [Install a release](docs/device-testing.md#install-a-release-on-a-device) |
