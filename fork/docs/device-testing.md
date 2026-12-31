@@ -103,3 +103,14 @@ A reference point for later runtime work (sub-project C).
 2. In the app, download a 1–2 billion parameter model in Q4_K_M from Hugging Face. Use the same file for every later comparison.
 3. Clear the device's crash buffer with `adb logcat -b crash -c`. Then keep the app's default settings and send the three prompts above.
 4. Record the same values as for the Tab S9+. After a crash, collect the log as the Tab S9+ section describes.
+
+## Release screenshots
+
+`-Screenshots` captures the screens each release is checked against. `v1.25.1-fork.1`, on the API 36 emulator with the Pixel Tablet profile:
+
+| Screen | File |
+|---|---|
+| Launcher label and icon | [launcher.png](screenshots/v1.25.1-fork.1/launcher.png) |
+| App Info heading and attribution | [app-info.png](screenshots/v1.25.1-fork.1/app-info.png) |
+| Fork notice | [notices-1.png](screenshots/v1.25.1-fork.1/notices-1.png) |
+| PocketPal AI license | [notices-2.png](screenshots/v1.25.1-fork.1/notices-2.png) |
