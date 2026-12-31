@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Checks a copy of the PhoneAgent release keystore.
+Checks a copy of the Boron release keystore.
 
 .DESCRIPTION
 Reads the keystore with its password and compares the certificate's SHA-256 with the published
@@ -49,7 +49,7 @@ foreach ($tool in $keytool, $jar, $jarsigner) {
 }
 
 if (-not $ExpectedSha256) {
-  $ExpectedSha256 = "$(Invoke-Tool 'gh' @('variable', 'get', 'RELEASE_CERT_SHA256', '--repo', 'utkarshq/phoneagent'))".Trim()
+  $ExpectedSha256 = "$(Invoke-Tool 'gh' @('variable', 'get', 'RELEASE_CERT_SHA256', '--repo', 'utkarshq/boron'))".Trim()
 }
 $expected = ($ExpectedSha256 -replace ':', '').Trim().ToLowerInvariant()
 if ($expected -notmatch '^[0-9a-f]{64}$') { throw "The expected SHA-256 must be 64 hex characters, found '$ExpectedSha256'" }
@@ -69,7 +69,7 @@ try {
   if ($actual -ne $expected) { throw "Certificate SHA-256 $actual does not match the expected $expected" }
   Write-Host "Certificate matches RELEASE_CERT_SHA256: $actual"
 
-  [IO.File]::WriteAllText((Join-Path $work 'payload.txt'), "PhoneAgent key backup drill $(Get-Date -Format o)`n")
+  [IO.File]::WriteAllText((Join-Path $work 'payload.txt'), "Boron key backup drill $(Get-Date -Format o)`n")
   $unsigned = Join-Path $work 'drill.jar'
   $signed = Join-Path $work 'drill-signed.jar'
   Invoke-Tool $jar @('--create', '--file', $unsigned, '-C', $work, 'payload.txt') | Out-Null

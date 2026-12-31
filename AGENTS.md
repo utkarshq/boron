@@ -1,4 +1,4 @@
-> PhoneAgent fork: read [fork/AGENTS.md](fork/AGENTS.md) first. It overrides this file where they differ.
+> Boron fork: read [fork/AGENTS.md](fork/AGENTS.md) first. It overrides this file where they differ.
 # Agent Instructions
 
 Before opening a pull request:

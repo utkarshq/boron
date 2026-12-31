@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Smoke-tests a signed PhoneAgent APK on an Android emulator.
+Smoke-tests a signed Boron APK on an Android emulator.
 
 .DESCRIPTION
 Refuses to touch a device that is not the named AVD at the expected API level. Installs the APK

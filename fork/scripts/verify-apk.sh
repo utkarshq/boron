@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# APK guard for PhoneAgent release APKs.
+# APK guard for Boron release APKs.
 # Usage: verify-apk.sh --apk PATH --version-name NAME --version-code CODE [--package ID] [--cert-sha256 HEX]
 # Without --cert-sha256 the APK must be unsigned; with it, exactly one signer with that certificate.
 set -euo pipefail

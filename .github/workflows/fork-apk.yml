@@ -299,11 +299,11 @@ jobs:
           unset RELEASE_KEYSTORE_B64
           mkdir -p "$RUNNER_TEMP/dist"
           bash fork/scripts/sign-apk.sh --in "$RUNNER_TEMP/unsigned/app-prod-release-unsigned.apk" \
-            --out "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" --keystore "$keystore"
+            --out "$RUNNER_TEMP/dist/boron-$VERSION_NAME-arm64-v8a.apk" --keystore "$keystore"
 
       - name: Check the signed APK
         run: |
-          bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/dist/phoneagent-$VERSION_NAME-arm64-v8a.apk" \
+          bash fork/scripts/verify-apk.sh --apk "$RUNNER_TEMP/dist/boron-$VERSION_NAME-arm64-v8a.apk" \
             --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" --cert-sha256 "$CERT_SHA256"
 
       - name: Publish the prerelease
@@ -311,7 +311,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/dist"
-          apk="phoneagent-$VERSION_NAME-arm64-v8a.apk"
+          apk="boron-$VERSION_NAME-arm64-v8a.apk"
           sha256sum "$apk" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release create "$TAG" "$apk" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \

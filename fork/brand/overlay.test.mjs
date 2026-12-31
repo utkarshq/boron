@@ -19,7 +19,7 @@ import {
 } from './overlay.js';
 
 const brand = {
-  displayName: 'PhoneAgent',
+  displayName: 'Boron',
   repoUrl: 'https://example.com/repo',
   privacyUrl: 'https://example.com/privacy',
   termsUrl: 'https://example.com/terms',
@@ -52,7 +52,7 @@ function tempRepo(t, files) {
 }
 
 test('render fills brand variables and rejects unknown ones', () => {
-  assert.equal(render('{{displayName}} at {{repoUrl}}', brand), 'PhoneAgent at https://example.com/repo');
+  assert.equal(render('{{displayName}} at {{repoUrl}}', brand), 'Boron at https://example.com/repo');
   assert.throws(() => render('{{nope}}', brand), /Unknown template variable \{\{nope\}\}/);
 });
 
@@ -60,9 +60,9 @@ test('overlayLocale renames, rewrites, and keeps in English without mutating inp
   const before = JSON.stringify(en);
   const result = overlayLocale('en', en, strings, brand);
   assert.equal(JSON.stringify(en), before);
-  assert.equal(result.a.title, 'Welcome to PhoneAgent');
-  assert.deepEqual(result.a.list, ['PhoneAgent helps', 'other']);
-  assert.equal(result.a.support, 'PhoneAgent is a fork.');
+  assert.equal(result.a.title, 'Welcome to Boron');
+  assert.deepEqual(result.a.list, ['Boron helps', 'other']);
+  assert.equal(result.a.support, 'Boron is a fork.');
   assert.equal(result.b.pun, 'Your pal is ready');
   assert.equal(result.c.plus, 'PocketPal Plus');
 });
@@ -70,7 +70,7 @@ test('overlayLocale renames, rewrites, and keeps in English without mutating inp
 test('overlayLocale drops listed locales, deletes rewrites, and renames any spelling', () => {
   const es = {a: {title: 'Bienvenido a pocketpal', support: 'Apoya PocketPal'}, b: {pun: 'Tu PocketPal'}};
   const result = overlayLocale('es', es, strings, brand);
-  assert.equal(result.a.title, 'Bienvenido a PhoneAgent');
+  assert.equal(result.a.title, 'Bienvenido a Boron');
   assert.equal(getPath(result, 'a.support'), undefined);
   assert.equal(getPath(result, 'b.pun'), undefined);
 });
@@ -95,7 +95,7 @@ test('renderNoticeSections renders sorted .md files and expands includes', t => 
     'fork/licenses/00-a.md': '# A\n',
     'fork/licenses/notes.txt': 'ignored',
   });
-  assert.deepEqual(renderNoticeSections(root, brand), ['# A', '# PhoneAgent B\n\nMIT text']);
+  assert.deepEqual(renderNoticeSections(root, brand), ['# A', '# Boron B\n\nMIT text']);
 });
 
 test('renderNoticeSections refuses includes outside the repository', t => {
@@ -105,7 +105,7 @@ test('renderNoticeSections refuses includes outside the repository', t => {
 
 test('applyCodeOverlay replaces exact literals and checks counts', () => {
   const code = {replace: [{file: 'src/x.ts', from: "'PocketPal AI'", to: "'{{displayName}}'", count: 1}], keep: []};
-  assert.equal(applyCodeOverlay('src/x.ts', "const a = 'PocketPal AI';", code, brand), "const a = 'PhoneAgent';");
+  assert.equal(applyCodeOverlay('src/x.ts', "const a = 'PocketPal AI';", code, brand), "const a = 'Boron';");
   assert.equal(applyCodeOverlay('src/y.ts', "'PocketPal AI'", code, brand), "'PocketPal AI'");
   assert.throws(() => applyCodeOverlay('src/x.ts', 'nothing', code, brand), /expected 1 occurrence/);
 });
@@ -175,6 +175,18 @@ test('buildOverlayFiles overlays every locale and the notices', () => {
   assert.ok(notices[1].includes(readFileSync(join(repoRoot, 'LICENSE'), 'utf8').trimEnd()));
   assert.ok(notices[2].includes(readFileSync(join(forkDir, 'licenses', 'apache-2.0.txt'), 'utf8').trimEnd()));
   assert.ok(notices[2].includes(`Changes made by ${realBrand.displayName}:`));
+});
+
+test('real overlay delivers Boron and the renamed repository links', () => {
+  const realBrand = loadBrand(forkDir);
+  const files = buildOverlayFiles(repoRoot);
+  const enResult = JSON.parse(files.get('src/locales/en.json'));
+  assert.equal(enResult.onboarding.screen1.eyebrow, 'Welcome to Boron');
+  assert.equal(realBrand.repoUrl, 'https://github.com/utkarshq/boron');
+  assert.equal(realBrand.privacyUrl, 'https://github.com/utkarshq/boron/blob/app/fork/docs/privacy.md');
+  assert.equal(realBrand.termsUrl, 'https://github.com/utkarshq/boron/blob/app/LICENSE');
+  const xml = readFileSync(join(forkDir, 'android/res/values/strings.xml'), 'utf8');
+  assert.match(xml, /<string name="app_name">Boron<\/string>/);
 });
 
 test('countOccurrences counts non-overlapping matches and rejects an empty literal', () => {

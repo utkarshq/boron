@@ -9,7 +9,7 @@ The Loyal build lived in a private standalone repository, `utkarshq/pocketpal-lo
 
 ## Decision
 
-`utkarshq/phoneagent` is a public GitHub fork of `a-ghorbani/pocketpal-ai`.
+`utkarshq/boron` is a public GitHub fork of `a-ghorbani/pocketpal-ai`.
 
 ## Consequences
 

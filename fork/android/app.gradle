@@ -1,4 +1,4 @@
-// PhoneAgent fork: app-module overrides, applied by the last line of android/app/build.gradle.
+// Boron fork: app-module overrides, applied by the last line of android/app/build.gradle.
 // file() here resolves against android/app/, so fork paths start from rootDir (android/).
 def forkDir = new File(rootDir, "../fork").canonicalFile
 def repoDir = forkDir.parentFile

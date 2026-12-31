@@ -18,7 +18,7 @@ const VALUE_FLAGS = {
 };
 
 function parseArgs(argv) {
-  const options = {commit: 'HEAD', appRef: 'refs/remotes/origin/app', repo: 'utkarshq/phoneagent', githubOutput: false};
+  const options = {commit: 'HEAD', appRef: 'refs/remotes/origin/app', repo: 'utkarshq/boron', githubOutput: false};
   const seen = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];

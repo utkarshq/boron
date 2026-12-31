@@ -7,7 +7,7 @@ import {bundleExpectations, bundleIncludes, checkBundle, encodings} from './bund
 import {forkDir, repoRoot} from './paths.mjs';
 
 const brand = {
-  displayName: 'PhoneAgent',
+  displayName: 'Boron',
   repoUrl: 'https://example.com/repo',
   privacyUrl: 'https://example.com/privacy',
   termsUrl: 'https://example.com/terms',
@@ -51,22 +51,22 @@ test('bundleExpectations forbids retired URLs and long branded originals only', 
     brand,
     strings,
     code,
-    noticeSections: ['# PhoneAgent notice\n\nbody'],
+    noticeSections: ['# Boron notice\n\nbody'],
     licenses,
   });
   assert.deepEqual(
     required.map(item => item.text),
     [
-      'PhoneAgent',
+      'Boron',
       'https://example.com/privacy',
       'https://example.com/terms',
-      'PhoneAgent is a fork.',
-      '# PhoneAgent notice',
+      'Boron is a fork.',
+      '# Boron notice',
       'Copyright (c) 2024 Someone',
       'Permission is hereby granted, free of charge, to any person',
       'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
       'END OF TERMS AND CONDITIONS',
-      'Changes made by PhoneAgent:',
+      'Changes made by Boron:',
     ],
   );
   assert.deepEqual(
@@ -82,12 +82,12 @@ test('bundleExpectations forbids retired URLs and long branded originals only', 
 
 test('checkBundle reports missing required and present forbidden strings', () => {
   const expectations = {
-    required: [{label: 'display name', text: 'PhoneAgent'}],
+    required: [{label: 'display name', text: 'Boron'}],
     forbidden: [{label: 'retired URL', text: 'https://pocketpal.dev/terms'}],
   };
-  assert.deepEqual(checkBundle('var a="PhoneAgent";', expectations), []);
+  assert.deepEqual(checkBundle('var a="Boron";', expectations), []);
   assert.deepEqual(checkBundle('var a="https://pocketpal.dev/terms";', expectations), [
-    'The bundle lacks the display name: "PhoneAgent"',
+    'The bundle lacks the display name: "Boron"',
     'The bundle still contains the retired URL: "https://pocketpal.dev/terms"',
   ]);
 });

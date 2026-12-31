@@ -1,6 +1,6 @@
 # Maintaining the fork
 
-Procedures for keeping PhoneAgent in sync with PocketPal AI and releasing it. Agent rules are in `fork/AGENTS.md`; the design is `fork/docs/specs/2026-12-27-fork-foundation-design.md`.
+Procedures for keeping Boron in sync with PocketPal AI and releasing it. Agent rules are in `fork/AGENTS.md`; the design is `fork/docs/specs/2026-12-27-fork-foundation-design.md`.
 
 In the commands below, `$bash` is Git Bash, as the [Windows setup](building.md#windows-setup) sets it. Run that setup first.
 
@@ -31,11 +31,11 @@ Commands that read a branch use its full ref name, because a tag or a local bran
 2. The owner updates the fork's `main` with Actions off, so that no upstream workflow runs on the push that `gh repo sync` makes. The sync runs only after GitHub confirms that Actions are off. Never pass `--force`:
 
    ```powershell
-   gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false
+   gh api -X PUT repos/utkarshq/boron/actions/permissions -F enabled=false
    if ($LASTEXITCODE -ne 0) { throw 'Turning Actions off failed; nothing was synced' }
-   $enabled = gh api repos/utkarshq/phoneagent/actions/permissions --jq .enabled
+   $enabled = gh api repos/utkarshq/boron/actions/permissions --jq .enabled
    if ($LASTEXITCODE -ne 0 -or $enabled -ne 'false') { throw "Actions are not off (enabled: $enabled); nothing was synced" }
-   gh repo sync utkarshq/phoneagent --branch main
+   gh repo sync utkarshq/boron --branch main
    if ($LASTEXITCODE -ne 0) { throw 'gh repo sync failed, and Actions are still off' }
    ```
 
@@ -64,7 +64,7 @@ Commands that read a branch use its full ref name, because a tag or a local bran
    ```
 
    Read the new workflows as in step 1, and only then set `$up = $now`.
-4. The owner runs the [check of the upstream workflows](#check-the-upstream-workflows). Only when it passes, the owner turns Actions on: `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=true -f allowed_actions=all`. Events from while Actions were off never run. Run the check again right after.
+4. The owner runs the [check of the upstream workflows](#check-the-upstream-workflows). Only when it passes, the owner turns Actions on: `gh api -X PUT repos/utkarshq/boron/actions/permissions -F enabled=true -f allowed_actions=all`. Events from while Actions were off never run. Run the check again right after.
 5. Read upstream's version and create the sync branch from the commits that steps 1 and 3 pinned:
 
    ```powershell
@@ -84,7 +84,7 @@ Commands that read a branch use its full ref name, because a tag or a local bran
    - Compare `buildToolsVersion`, `compileSdkVersion`, and `ndkVersion` in upstream's `android/build.gradle` with the toolchain check in `.github/workflows/fork-apk.yml`, and change the check when they differ: it copies upstream's versions.
    - Run `corepack yarn lint`, `corepack yarn typecheck`, `corepack yarn test`, and `node fork/scripts/test.mjs`. They use tools that the lockfile already installed, which that rule allows; nothing newly downloaded.
 7. Push the branch and open a pull request into `app` whose body says `Closes #<issue number>`. CI runs `checks` and always builds the APK for `sync/*` branches.
-8. Merge with `gh pr merge <number> --repo utkarshq/phoneagent --merge --delete-branch`. Never squash. Then [check the upstream workflows](#check-the-upstream-workflows) a third time: a new workflow can register once it reaches `app`, the default branch, and every workflow must be disabled before anything else happens. [Release](#release) if wanted.
+8. Merge with `gh pr merge <number> --repo utkarshq/boron --merge --delete-branch`. Never squash. Then [check the upstream workflows](#check-the-upstream-workflows) a third time: a new workflow can register once it reaches `app`, the default branch, and every workflow must be disabled before anything else happens. [Release](#release) if wanted.
 
 ### Check the upstream workflows
 
@@ -92,7 +92,7 @@ The check runs three times in a sync: before Actions come back on (step 4), righ
 
 ```powershell
 if (-not $up) { throw 'Run step 1 first: $up is not set' }
-$listed = @(gh api --paginate "repos/utkarshq/phoneagent/actions/workflows?per_page=100" --jq '.workflows[] | [.path, .state] | @tsv')
+$listed = @(gh api --paginate "repos/utkarshq/boron/actions/workflows?per_page=100" --jq '.workflows[] | [.path, .state] | @tsv')
 if ($LASTEXITCODE -ne 0) { throw 'Listing the workflows failed' }
 $entries = @($listed | ForEach-Object { $path, $state = $_ -split "`t", 2; [pscustomobject]@{ Path = $path; State = $state } })
 $files = @(git ls-tree --name-only $up .github/workflows/)
@@ -107,9 +107,9 @@ if ($problems.Count -gt 0) { $problems; throw 'An upstream workflow is missing, 
 'Every upstream workflow is listed once and disabled.'
 ```
 
-`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file that `git ls-tree` lists, must appear in the GitHub list exactly once, with a state that starts with `disabled_`, also when an earlier run of the check showed it disabled. Paths and states are compared as written, case included, and a file name is never a pattern. The block throws, after printing each problem, instead of printing a list. Disable each workflow that shows `active` with `gh workflow disable <file name> --repo utkarshq/phoneagent`, then run the block again.
+`--paginate` reads every page; the default is one page of 30. Every upstream workflow, that is every file that `git ls-tree` lists, must appear in the GitHub list exactly once, with a state that starts with `disabled_`, also when an earlier run of the check showed it disabled. Paths and states are compared as written, case included, and a file name is never a pattern. The block throws, after printing each problem, instead of printing a list. Disable each workflow that shows `active` with `gh workflow disable <file name> --repo utkarshq/boron`, then run the block again.
 
-A workflow that the GitHub list does not show, or that is not `disabled_` after the second run, stops the sync with Actions off, and the owner decides how to go on. Leaving Actions off is no way through, because the pull request into `app` needs the `checks` and `apk` runs. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/phoneagent/actions/permissions -F enabled=false`, and the sync stops there.
+A workflow that the GitHub list does not show, or that is not `disabled_` after the second run, stops the sync with Actions off, and the owner decides how to go on. Leaving Actions off is no way through, because the pull request into `app` needs the `checks` and `apk` runs. GitHub can run a workflow on a push before the workflow reaches the default branch, so an unlisted workflow can run on the sync branch. If the check finds such a workflow after Actions are back on, the owner turns Actions off again with `gh api -X PUT repos/utkarshq/boron/actions/permissions -F enabled=false`, and the sync stops there.
 
 ## Refresh the fork patch
 
@@ -169,11 +169,11 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    if ($tagged) { 'The version already has a tag: increment forkRevision' } else { 'No tag: keep forkRevision' }
    ```
 
-2. Write the release's bullets in the `## <versionName>` section at the top of `fork/CHANGELOG.md`. If the section exists, add the bullets there: a sync, or an earlier preparation, may have added it. Otherwise add the section. A version has exactly one section; the release tests fail on a second one. The release notes are that section plus a standard footer.
+2. Write the release's bullets in the `## <versionName>` section at the top of `fork/CHANGELOG.md`. If the section exists, add the bullets there: a sync, or an earlier preparation, may have added it. Otherwise add the section. Move the bullets under `## Unreleased` into that section and remove the `## Unreleased` heading. A version has exactly one section; the release tests fail on a second one. The release notes are that section plus a standard footer.
 3. Land both through a pull request. Then pin the commit that everything below uses, once, from that pull request's merge commit. A later merge into `app` does not change it, and the release guard still checks that the commit lies on the first-parent history of `app`:
 
    ```powershell
-   $sha = gh pr view <number> --repo utkarshq/phoneagent --json mergeCommit --jq .mergeCommit.oid
+   $sha = gh pr view <number> --repo utkarshq/boron --json mergeCommit --jq .mergeCommit.oid
    if ($LASTEXITCODE -ne 0) { throw 'gh pr view failed' }
    if ($sha -notmatch '^[0-9a-f]{40}$') { throw "The pull request has no merge commit: '$sha'" }
    git fetch origin --tags
@@ -185,7 +185,7 @@ Releases stay prereleases until the [brand gate](#brand-gate) passes. Only the o
    Check that the `checks` run for the push of `$sha` succeeded. If it is still running, wait and run only this block again; it fetches and pins nothing, so a newer merge cannot replace `$sha`. Windows PowerShell 5.1 sends a top-level JSON array down the pipeline as one object, so the block deserializes first and filters afterwards:
 
    ```powershell
-   $raw = gh run list --repo utkarshq/phoneagent --workflow fork-checks.yml --branch app --event push --commit $sha --limit 5 --json status,conclusion,headSha
+   $raw = gh run list --repo utkarshq/boron --workflow fork-checks.yml --branch app --event push --commit $sha --limit 5 --json status,conclusion,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
    $rows = $raw | ConvertFrom-Json
    $runs = @($rows | Where-Object { $_.headSha -ceq $sha })
@@ -230,7 +230,7 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
      $raw | ConvertFrom-Json
    }
    function Assert-That([bool] $Ok, [string] $Message) { if (-not $Ok) { throw "Settings check failed: $Message" } }
-   $repo = 'repos/utkarshq/phoneagent'
+   $repo = 'repos/utkarshq/boron'
    $environment = Get-Json "$repo/environments/release"
    Assert-That ($environment.can_admins_bypass -eq $false) 'can_admins_bypass is not false'
    Assert-That (($environment.deployment_branch_policy.custom_branch_policies -eq $true) -and ($environment.deployment_branch_policy.protected_branches -eq $false)) 'the deployment branch policy is not custom'
@@ -292,7 +292,7 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
 4. Run the release guard from the worktree, with the notes in a new folder. Reading the variable needs a credential that can read the repository's variables; being signed in to `gh` is not enough:
 
    ```powershell
-   $cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
+   $cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/boron
    if ($LASTEXITCODE -ne 0) { throw 'Reading RELEASE_CERT_SHA256 failed' }
    $notes = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "opencode\release-notes-$(Get-Date -Format yyyyMMdd-HHmmss)")
    node fork/scripts/check-release.mjs --tag v<versionName> --commit $sha --cert-sha256 $cert --notes-out (Join-Path $notes.FullName 'release-notes.md')
@@ -304,7 +304,7 @@ A tag matching `v*` can never be moved or deleted, so every check comes before t
 5. Tag and push, with a check after each command:
 
    ```powershell
-   git tag -a v<versionName> -m "PhoneAgent <versionName>" $sha
+   git tag -a v<versionName> -m "Boron <versionName>" $sha
    if ($LASTEXITCODE -ne 0) { throw 'git tag failed' }
    git push origin refs/tags/v<versionName>
    if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
@@ -333,51 +333,51 @@ The tag starts `fork-apk.yml`: `apk` builds the APK in 45–60 minutes, `release
    $peeled = git ls-remote --tags origin 'refs/tags/v<versionName>^{}'
    if ($LASTEXITCODE -ne 0) { throw 'git ls-remote failed' }
    $remote = ("$peeled" -split '\s+')[0]
-   $raw = gh run list --repo utkarshq/phoneagent --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
+   $raw = gh run list --repo utkarshq/boron --workflow fork-apk.yml --event push --limit 20 --json databaseId,headBranch,headSha
    if ($LASTEXITCODE -ne 0) { throw 'gh run list failed' }
    $rows = $raw | ConvertFrom-Json
    $runs = @($rows | Where-Object { $_.headBranch -ceq 'v<versionName>' -and $_.headSha -ceq $sha })
    if (($local -cne $sha) -or ($remote -cne $sha) -or ($runs.Count -ne 1)) { throw "The local tag ($local), the remote tag ($remote), and the run's commit must equal $sha, with one matching run (found $($runs.Count))" }
    $run = $runs[0].databaseId
    if (($run -is [array]) -or (-not $run)) { throw 'The run ID is not a single value' }
-   "https://github.com/utkarshq/phoneagent/actions/runs/$run"
+   "https://github.com/utkarshq/boron/actions/runs/$run"
    ```
 
 2. Once `apk` and `release-check` have succeeded, the owner checks two things before approving: the run's commit is `$sha`, and the fingerprint in the `phoneagent-release-notes` artifact equals the one in `.github/README.md`. The owner approves in the browser: **Review deployments**, select `release`, then **Approve and deploy**. Agents never approve; the credential that the owner is to give them cannot ([Retire the working copy](#retire-the-working-copy)).
-3. `release-check` fails before any notes exist when the variable `RELEASE_CERT_SHA256` differs from the fingerprint in `.github/README.md` at the tag, or when the README at any other published release's tag shows another fingerprint. `release` then checks that no release was published since `release-check` ran and that the notes name the current `RELEASE_CERT_SHA256`. Then it checks the unsigned APK, signs it, checks the certificate against `RELEASE_CERT_SHA256`, and publishes a prerelease with `phoneagent-<versionName>-arm64-v8a.apk` and `SHA256SUMS.txt`, whose notes are the artifact the owner read.
+3. `release-check` fails before any notes exist when the variable `RELEASE_CERT_SHA256` differs from the fingerprint in `.github/README.md` at the tag, or when the README at any other published release's tag shows another fingerprint. `release` then checks that no release was published since `release-check` ran and that the notes name the current `RELEASE_CERT_SHA256`. Then it checks the unsigned APK, signs it, checks the certificate against `RELEASE_CERT_SHA256`, and publishes a prerelease with `boron-<versionName>-arm64-v8a.apk` and `SHA256SUMS.txt`, whose notes are the artifact the owner read.
 
 ### Check a published release
 
-Use a new folder for every attempt, and check the exit code of every native command. Reading `RELEASE_CERT_SHA256` needs a credential that can read the repository's variables ([Tag](#tag) step 4):
+Use a new folder for every attempt, and check the exit code of every native command. These commands apply to releases after the rename. For an earlier release, use its original APK filename and run both `verify-apk.sh` and `emulator-smoke.ps1` from a detached worktree of that release's tag: both scripts read `fork/brand/brand.json` beside them. Reading `RELEASE_CERT_SHA256` needs a credential that can read the repository's variables ([Tag](#tag) step 4):
 
 ```powershell
 $dir = (Join-Path $env:TEMP "opencode\release-check-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
 New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-gh release download v<versionName> --repo utkarshq/phoneagent -D $dir
+gh release download v<versionName> --repo utkarshq/boron -D $dir
 if ($LASTEXITCODE -ne 0) { throw 'gh release download failed' }
 Push-Location $dir
 & $bash -c 'sha256sum -c SHA256SUMS.txt'
 $sums = $LASTEXITCODE
 Pop-Location
 if ($sums -ne 0) { throw "sha256sum failed with exit code $sums" }
-$cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/phoneagent
+$cert = gh variable get RELEASE_CERT_SHA256 --repo utkarshq/boron
 if ($LASTEXITCODE -ne 0) { throw 'Reading RELEASE_CERT_SHA256 failed' }
-& $bash fork/scripts/verify-apk.sh --apk "$dir/phoneagent-<versionName>-arm64-v8a.apk" --version-name <versionName> --version-code <versionCode> --cert-sha256 $cert
+& $bash fork/scripts/verify-apk.sh --apk "$dir/boron-<versionName>-arm64-v8a.apk" --version-name <versionName> --version-code <versionCode> --cert-sha256 $cert
 if ($LASTEXITCODE -ne 0) { throw "APK guard failed with exit code $LASTEXITCODE" }
 ```
 
-Expected: `sha256sum -c` prints `phoneagent-<versionName>-arm64-v8a.apk: OK`, then `APK guard passed`. Then run the [emulator smoke test](device-testing.md#emulator-smoke-test) on the downloaded APK.
+Expected: `sha256sum -c` prints `boron-<versionName>-arm64-v8a.apk: OK`, then `APK guard passed`. Then run the [emulator smoke test](device-testing.md#emulator-smoke-test) on the downloaded APK. For an earlier release, run it from the detached worktree of that release's tag, as with the APK guard above.
 
 ### When a release fails
 
 Tags are immutable. A failure that needs no change to the tagged commit and left no public release may be retried on the same run, after any draft it left is deleted, and each retry needs the owner's approval again. Any other failure needs a new version. First, look at what the failed run left:
 
 ```powershell
-gh release view v<versionName> --repo utkarshq/phoneagent --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
+gh release view v<versionName> --repo utkarshq/boron --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
 ```
 
 - `release not found`: the run published nothing.
-- `isDraft` true: publishing stopped part-way, and only maintainers can see a draft. Delete it with `gh release delete v<versionName> --repo utkarshq/phoneagent --yes`, which keeps the tag, then continue below.
+- `isDraft` true: publishing stopped part-way, and only maintainers can see a draft. Delete it with `gh release delete v<versionName> --repo utkarshq/boron --yes`, which keeps the tag, then continue below.
 - `isDraft` false with both assets: [check the published release](#check-a-published-release). If `sha256sum -c` and the APK guard with the certificate pass, the release is complete: keep it and re-run nothing. If a check fails, stop and ask the owner.
 - `isDraft` false with an asset missing: a public release is incomplete. Stop and ask the owner.
 
@@ -399,7 +399,7 @@ Only the `release` job signs with the real key. Once the owner has retired the w
 ```powershell
 $work = (Join-Path $env:TEMP "opencode\sign-rehearsal-$(Get-Date -Format yyyyMMdd-HHmmss)") -replace '\\', '/'
 New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
-gh run download <run ID> --repo utkarshq/phoneagent -n phoneagent-unsigned-apk -D $work
+gh run download <run ID> --repo utkarshq/boron -n phoneagent-unsigned-apk -D $work
 if ($LASTEXITCODE -ne 0) { throw 'gh run download failed' }
 $env:RELEASE_KEYSTORE_PASSWORD = 'throwaway-rehearsal-key'
 try {
@@ -469,7 +469,7 @@ Then:
    Without `-ExpectedSha256`, the script compares with `RELEASE_CERT_SHA256`, which needs `gh` signed in with a credential that can read the repository's variables ([Tag](#tag) step 4); with the fingerprint from `.github/README.md` it works without `gh`. Note which of the two you used. A new Windows installation blocks `-File` scripts until its execution policy allows them. To allow this one run and nothing else, add `-ExecutionPolicy Bypass` after `-NoProfile`.
 3. Expected: `Key backup check passed.` and exit code `0`. The script compared the certificate with the expected fingerprint, then signed and verified a throwaway JAR, which proves that the private key works. It verifies the JAR without `-strict`, because the certificate is self-signed. Any other result, an error, or a run on another file than the saved keystore proves nothing. After a cleanup warning, check with `Test-Path` that the keystore copy is gone before anything else happens. A failed drill never retires the working copy and never touches the password manager entry: fix the cause, then start again from the first block.
 
-If every copy is lost, there is no recovery: Android installs updates only when they are signed with the same key. A new key needs a new `RELEASE_CERT_SHA256`, new environment secrets, and a new fingerprint in `.github/README.md`, and every user must uninstall PhoneAgent, which deletes its data, before installing a build signed with it. The release guard requires the same certificate in every release, so a new key also needs a pull request that changes that rule.
+If every copy is lost, there is no recovery: Android installs updates only when they are signed with the same key. A new key needs a new `RELEASE_CERT_SHA256`, new environment secrets, and a new fingerprint in `.github/README.md`, and every user must uninstall Boron, which deletes its data, before installing a build signed with it. The release guard requires the same certificate in every release, so a new key also needs a pull request that changes that rule.
 
 ### Retire the working copy
 
@@ -484,7 +484,7 @@ try {
   Add-Type -AssemblyName System.Security, PresentationFramework
   $bytes = [IO.File]::ReadAllBytes("$env:LOCALAPPDATA\phoneagent\release\password.dpapi")
   $password = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, 'CurrentUser'))
-  [void][Windows.MessageBox]::Show(($password -replace '(.{4})(?!$)', '$1 '), 'PhoneAgent release password')
+  [void][Windows.MessageBox]::Show(($password -replace '(.{4})(?!$)', '$1 '), 'Boron release password')
 } finally {
   Remove-Variable password, bytes -ErrorAction SilentlyContinue
 }
@@ -504,9 +504,9 @@ Expected: `present: False` twice.
 
 Before the first stable (non-prerelease) release:
 
-1. Choose the final name and icon. Search app stores, GitHub, and trademark registers for AI apps with the same or a similar name.
+1. Verify the name and choose the final icon. Search app stores, GitHub, and trademark registers for AI apps with the same or a similar name.
 2. Update `displayName` in `fork/brand/brand.json`, `app_name` in `fork/android/res/values/strings.xml`, the icon in `fork/android/res/drawable/` and `fork/android/res/values/ic_launcher_background.xml`, and `.github/README.md`. Replace or keep the in-app splash and welcome artwork, which is still upstream's (`src/assets/onboarding/illustrations.ts`), and check the splash and welcome screens in screenshots of the renamed build. Run the brand and bundle guards.
-3. Rename the repository with `gh repo rename <new name> --repo utkarshq/phoneagent`; GitHub redirects the old URL. Update the URLs in `fork/brand/brand.json` and every `utkarshq/phoneagent` in `fork/` and `.github/`. The package ID `io.github.utkarshq.phoneagent` never changes.
+3. Boron and the repository name are already chosen. If they change again, update `fork/brand/brand.json` and the current repository URLs. GitHub redirects the old URL. The package ID `io.github.utkarshq.phoneagent` never changes.
 4. The owner completes the [key backup drill](#key-backup-drill).
 5. Decide for each outbound identity in the [services table](#upstream-services-in-fork-builds) whether it keeps naming PocketPal, after you check each provider's requirements (a provider may require the token or the origin as it is). The table lists them: the Hugging Face User-Agent (JS and the native downloader), `owned_by` in the local API's model list, the You.com integration token, and the Firecrawl origin.
 6. Remove `--prerelease` from the `release` job in `.github/workflows/fork-apk.yml`.
@@ -521,11 +521,11 @@ Hooks marked "Yes" in `fork/DELTA.md` are worth offering to PocketPal AI.
 
 ## Re-enable the upstream watch
 
-GitHub disables scheduled workflows in public repositories after 60 days without activity. `gh workflow list --all --repo utkarshq/phoneagent` then shows `disabled_inactivity` for `Fork upstream watch`. Re-enable it and run it once:
+GitHub disables scheduled workflows in public repositories after 60 days without activity. `gh workflow list --all --repo utkarshq/boron` then shows `disabled_inactivity` for `Fork upstream watch`. Re-enable it and run it once:
 
 ```powershell
-gh workflow enable fork-upstream-watch.yml --repo utkarshq/phoneagent
-gh workflow run fork-upstream-watch.yml --repo utkarshq/phoneagent --ref app
+gh workflow enable fork-upstream-watch.yml --repo utkarshq/boron
+gh workflow run fork-upstream-watch.yml --repo utkarshq/boron --ref app
 ```
 
 ## Google Services fallback
@@ -563,7 +563,7 @@ Fork builds ship without `google-services.json`, PalsHub keys, or store configur
 | URL reader | A provider without a reader sends the page address to r.jina.ai, which needs no key | `src/services/search/index.ts` |
 | Outbound identities | Model search and downloads on Hugging Face work. Five places still name PocketPal: the Hugging Face User-Agent in JS and in the native downloader, `owned_by` in the local API's model list, the You.com integration token, and the Firecrawl origin | `src/utils/hfUserAgent.ts` (a `keep` entry in `fork/brand/code.json`); `android/app/src/main/java/com/pocketpalai/download/DownloadEngine.kt`; `owned_by` in `src/services/localApiServer/connection.ts`; `src/services/search/providers/you.ts`; `src/services/search/providers/firecrawl.ts` |
 | Privacy policy and terms links | Point to `fork/docs/privacy.md` and `LICENSE` in this repository | `fork/brand/code.json` |
-| `pocketpal://hub` links | PhoneAgent and PocketPal AI both claim them when both are installed; Android asks which app opens the link | `android/app/src/main/AndroidManifest.xml` |
+| `pocketpal://hub` links | Boron and PocketPal AI both claim them when both are installed; Android asks which app opens the link | `android/app/src/main/AndroidManifest.xml` |
 
 Only benchmark sharing and feedback show the underlying error. The two report sheets show their general alert, online and offline. Offline, each feature stops at the connectivity check, before App Check.
 

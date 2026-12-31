@@ -1,10 +1,10 @@
-# PhoneAgent fork: agent rules
+# Boron fork: agent rules
 
 Read this file before any work on the fork. It overrides the root `AGENTS.md` where they differ. Follow the root file for anything sent upstream.
 
 ## The repository
 
-- `utkarshq/phoneagent` is an unofficial public fork of `a-ghorbani/pocketpal-ai`, released as PhoneAgent.
+- `utkarshq/boron` is an unofficial public fork of `a-ghorbani/pocketpal-ai`, released as Boron.
 - `main` mirrors upstream exactly. `app` is the default branch and the product.
 - Specs: `fork/docs/specs/`. Plans: `fork/docs/plans/`. Decisions: `fork/docs/decisions/`.
 - Work board: `fork/STATUS.md`. Open cross-session contracts: `fork/handoffs/active/`.
@@ -25,7 +25,7 @@ Read this file before any work on the fork. It overrides the root `AGENTS.md` wh
 - Work IDs are `PA-<TRACK>-<NNN>`; `FND` is the foundation track. Branch from `refs/remotes/origin/app` as `feature/PA-<TRACK>-<NNN>-<slug>`.
 - Name a remote branch by its full ref name (`refs/remotes/origin/app`, `refs/remotes/origin/main`, `refs/remotes/upstream/main`), or by a commit ID resolved from it. A tag or a local branch with the short name would replace it, and `fork/rules.test.mjs` fails on the short names in the guides.
 - Every change reaches `app` through a pull request merged with a merge commit. Never squash, rebase, or force-push.
-- Never push to `main`. It changes only through `gh repo sync utkarshq/phoneagent --branch main`, never with `--force`.
+- Never push to `main`. It changes only through `gh repo sync utkarshq/boron --branch main`, never with `--force`.
 - Upstream syncs use a `sync/<upstream-version>` branch and the procedure in `fork/docs/maintaining.md`.
 - Contributions to upstream branch from `main` as `upstream/<slug>` and follow the root `AGENTS.md`. The owner approves each one before anyone opens it.
 

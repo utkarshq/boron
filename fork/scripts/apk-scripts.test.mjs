@@ -102,6 +102,21 @@ test('sign-apk reports a failed signature verification and deletes the output', 
 }));
 test('sign-apk signs and reports the output', opts, () => fixture(({sign}) => { const r = sign({}); assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Signed:/); }));
 
+test('release Sign, Check, and Publish use the same Boron APK filename', () => {
+  const workflow = readFileSync(join(repoRoot, '.github/workflows/fork-apk.yml'), 'utf8');
+  const release = workflow.split(/^  release:\s*$/m)[1];
+  assert.ok(release, 'release job must exist');
+  const filename = 'boron-$VERSION_NAME-arm64-v8a.apk';
+  for (const [stepName, expected] of [
+    ['Sign', `--out "$RUNNER_TEMP/dist/${filename}"`],
+    ['Check the signed APK', `--apk "$RUNNER_TEMP/dist/${filename}"`],
+    ['Publish the prerelease', `apk="${filename}"`],
+  ]) {
+    const step = release.split(`      - name: ${stepName}\n`)[1]?.split(/^      - /m)[0];
+    assert.ok(step?.includes(expected), `${stepName} must use ${expected}`);
+  }
+});
+
 test("the release job's Sign step clears the encoded keystore before signing", opts, () => {
   const workflow = readFileSync(join(repoRoot, '.github/workflows/fork-apk.yml'), 'utf8');
   const release = workflow.split(/^  release:\s*$/m)[1];
@@ -141,6 +156,7 @@ test("the release job's Sign step clears the encoded keystore before signing", o
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
     const result = spawnSync(bash, ['-e', '-o', 'pipefail', '-c', 'export PATH="$(cd "$STUB_DIR" && pwd):$PATH"; source "$1"', '--', posix(script)], {cwd: dir, env, encoding: 'utf8'});
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(dir, 'dist', 'boron-1.0-test-arm64-v8a.apk')), true);
     assert.equal(readFileSync(join(dir, 'copied-key'), 'utf8'), 'dummy-key');
     const recorded = readFileSync(join(dir, 'java-env.txt'), 'utf8');
     assert.equal((recorded.match(/^RELEASE_KEYSTORE_PASSWORD=dummy-password$/gm) || []).length, 2);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aligns and signs a PhoneAgent release APK. Only the release job in fork-apk.yml signs real
+# Aligns and signs a Boron release APK. Only the release job in fork-apk.yml signs real
 # releases; the apk job also runs this script with a throwaway key.
 # Usage: sign-apk.sh --in UNSIGNED.apk --out SIGNED.apk --keystore KEYSTORE.p12
 # The PKCS#12 keystore holds the key with alias phoneagent. The password comes from
